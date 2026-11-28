@@ -10,7 +10,8 @@ on:
       - "scripts/build-native-image.sh"
       - "scripts/build-uefi-loader.sh"
       - "scripts/sign-native-efi.sh"
-      - "scripts/prepare-native-bootloader.sh"\n      - "scripts/build-native-uki.sh"
+      - "scripts/prepare-native-bootloader.sh"
+      - "scripts/build-native-uki.sh"
       - "src/native-initramfs/**"
       - "src/uefi/**"
       - "config/**"
@@ -104,7 +105,8 @@ jobs:
           bash -n scripts/build-native-image.sh
           bash -n scripts/build-uefi-loader.sh
           bash -n scripts/sign-native-efi.sh
-          bash -n scripts/prepare-native-bootloader.sh\n          bash -n scripts/build-native-uki.sh
+          bash -n scripts/prepare-native-bootloader.sh
+          bash -n scripts/build-native-uki.sh
           bash -n src/native-initramfs/init
           bash -n src/native-initramfs/efi-menu
           bash -n tests/test-native-image-builder.sh
@@ -140,7 +142,10 @@ jobs:
           SOURCE_DATE_EPOCH: "1767225600"
         run: sudo --preserve-env=SOURCE_DATE_EPOCH bash scripts/build-native-initramfs.sh
 
-      - name: Build normal and recovery Unified Kernel Images\n        run: bash scripts/build-native-uki.sh\n\n      - name: Package experimental Native image
+      - name: Build normal and recovery Unified Kernel Images
+        run: bash scripts/build-native-uki.sh
+
+      - name: Package experimental Native image
         env:
           SELECTOS_BUILD_NATIVE_EXPERIMENTAL: "1"
         run: sudo --preserve-env=SELECTOS_BUILD_NATIVE_EXPERIMENTAL bash scripts/build-native-image.sh
@@ -180,6 +185,15 @@ jobs:
           path: |
             dist/native/SelectOS-native-experimental.img
             dist/native/selectos.efi
+            dist/native/selectos-native.efi
+            dist/native/selectos-recovery.efi
+            dist/native/UKI-BUILD-INFO.txt
+            dist/native/UKI-SHA256SUMS
+            dist/native/EFI/BOOT/BOOTX64.EFI
+            dist/native/EFI/BOOT/grubx64.efi
+            dist/native/EFI/BOOT/mmx64.efi
+            dist/native/BOOTLOADER-BUILD-INFO.txt
+            dist/native/BOOTLOADER-SHA256SUMS
             dist/native/vmlinuz
             dist/native/select-native.img
             dist/native/kernel.config
