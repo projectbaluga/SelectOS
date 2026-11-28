@@ -65,6 +65,7 @@ def run_case(image, label, marker, shell_probe=False):
     output = bytearray()
     connected = False
     deadline = time.time() + 90
+    menu_quit_sent = False
     try:
         while time.time() < deadline:
             if proc.poll() is not None:
@@ -83,12 +84,21 @@ def run_case(image, label, marker, shell_probe=False):
                 pass
             except BlockingIOError:
                 pass
+            if label == "native-normal" and not menu_quit_sent and b"Piliin ang entry number:" in output:
+                serial.sendall(b"q\n")
+                menu_quit_sent = True
             if marker.encode() in output:
                 break
             if b"Kernel panic" in output or b"VFS: Unable to mount root" in output:
                 raise RuntimeError(f"{label}: kernel failed before PID 1 marker:\n{output.decode(errors='replace')}")
         else:
             raise RuntimeError(f"{label}: timed out waiting for {marker!r}; serial:\n{output.decode(errors='replace')}")
+        if b"[SelectOS] Native PID 1 started." not in output:
+            raise RuntimeError(f"{label}: PID 1 startup marker was not observed")
+        if label == "native-normal" and not menu_quit_sent:
+            raise RuntimeError("normal UKI did not discover an allowlisted EFI loader or display its menu")
+        if label == "native-normal" and b"Recovery console requested" in output:
+            raise RuntimeError("normal UKI unexpectedly entered the recovery path")
         if shell_probe:
             serial.sendall(b"printf 'SELECTOS_RECOVERY_\\nSHELL_OK\\n' | tr -d '\\n'\n")
             probe_deadline = time.time() + 10
@@ -115,7 +125,7 @@ def run_case(image, label, marker, shell_probe=False):
             print(f"{label} QEMU stderr: " + stderr.decode(errors="replace"), file=sys.stderr)
         try: os.unlink(sock_path)
         except FileNotFoundError: pass
-run_case(normal_image, "native-normal", "[SelectOS] Native PID 1 started.")
+run_case(normal_image, "native-normal", "EFI discovery is read-only and menu selection is diagnostic only.")
 run_case(recovery_image, "native-recovery", "[SelectOS] Recovery console requested:", True)
 PY
 echo "Full Native GPT/ESP QEMU boot and recovery tests passed."
