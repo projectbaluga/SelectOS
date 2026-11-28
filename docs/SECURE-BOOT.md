@@ -48,8 +48,8 @@ The image packager uses the signed UKIs and signed manager when
 
 - Use a dedicated signing certificate and protect the private key offline or
   with a hardware-backed service.
-- Enroll the public certificate through the platform's supported owner-key
-  or shim MOK enrollment workflow before expecting the custom UKIs to boot.
+- Convert the public certificate to DER and request shim MOK enrollment using the platform's documented process, for example `openssl x509 -in selectos.crt -outform DER -out selectos.der` followed by `sudo mokutil --import selectos.der`. Complete the confirmation in MokManager at the next boot before expecting the custom UKIs to boot.
+- If the platform uses a different owner-key workflow, follow its vendor documentation instead; never assume that a certificate is trusted merely because `sbverify` accepts it.
 - Do not automate enrollment, change `BootOrder`/`BootNext`, disable Secure
   Boot, or alter firmware variables from SelectOS.
 - Never put private keys, passphrases, or enrollment secrets in Git, CI logs,
