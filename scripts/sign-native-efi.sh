@@ -12,7 +12,7 @@ CERT="${SELECTOS_SECURE_BOOT_CERT:-}"
 [[ -r "$KEY" && -r "$CERT" ]] || { echo "ERROR: Signing key or certificate is not readable." >&2; exit 1; }
 command -v sbsign >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbsign)." >&2; exit 1; }
 command -v sbverify >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbverify)." >&2; exit 1; }
-[[ -s "$OUT/selectos.efi" && -s "$OUT/vmlinuz" ]] || {
+[[ -s "$OUT/selectos.efi" && -s "$OUT/vmlinuz" && -s "$OUT/selectos-native.efi" && -s "$OUT/selectos-recovery.efi" ]] || {
   echo "ERROR: Build selectos.efi and vmlinuz before signing." >&2
   exit 1
 }
@@ -20,7 +20,7 @@ umask 077
 TEMP_FILES=()
 cleanup() { for path in "${TEMP_FILES[@]}"; do rm -f -- "$path"; done; }
 trap cleanup EXIT
-for name in selectos.efi vmlinuz; do
+for name in selectos.efi vmlinuz selectos-native.efi selectos-recovery.efi; do
   source="$OUT/$name"
   temporary="$OUT/$name.signed.tmp"
   signed="$OUT/$name.signed"
@@ -42,7 +42,7 @@ WARNING=The platform trust chain, shim/GRUB signatures, certificate enrollment, 
 INFO
 (
   cd "$OUT"
-  sha256sum selectos.efi.signed vmlinuz.signed SECURE-BOOT-SIGNING-INFO.txt > SECURE-BOOT-SHA256SUMS
+  sha256sum selectos.efi.signed vmlinuz.signed selectos-native.efi.signed selectos-recovery.efi.signed SECURE-BOOT-SIGNING-INFO.txt > SECURE-BOOT-SHA256SUMS
 )
 echo "Signed copies verified against the supplied certificate."
 echo "These signatures alone do not establish a complete Secure Boot trust chain."
