@@ -9,15 +9,17 @@ On Debian/Ubuntu:
 
 ```sh
 sudo apt-get update
-sudo apt-get install -y build-essential gcc g++ make binutils gnu-efi busybox-static cpio gzip coreutils file parted dosfstools util-linux bc bison flex libssl-dev libelf-dev libncurses-dev dwarves rsync curl xz-utils
+sudo apt-get install -y build-essential gcc g++ make binutils gnu-efi busybox-static cpio gzip coreutils file parted dosfstools util-linux bc bison flex libssl-dev libelf-dev libncurses-dev dwarves rsync curl xz-utils shim-signed grub-efi-amd64-signed grub-efi-amd64-bin systemd-ukify systemd-boot-efi
 ```
 
 Build the pinned Linux kernel, UEFI manager, and deterministic initramfs:
 
 ```sh
 SOURCE_DATE_EPOCH=1767225600 SELECTOS_KERNEL_JOBS=2 bash scripts/build-native-kernel.sh
+bash scripts/prepare-native-bootloader.sh
 bash scripts/build-uefi-loader.sh
 sudo SOURCE_DATE_EPOCH=1767225600 bash scripts/build-native-initramfs.sh
+bash scripts/build-native-uki.sh
 sudo SELECTOS_BUILD_NATIVE_EXPERIMENTAL=1 bash scripts/build-native-image.sh
 ```
 
@@ -27,6 +29,8 @@ The native outputs are kept under `dist/native/`:
 - `select-native.img`: BusyBox PID 1/initramfs, built as sorted newc cpio
   with normalized timestamps and deterministic gzip headers.
 - `selectos.efi`: GNU-EFI OS-loader discovery and handoff manager.
+- `selectos-native.efi` and `selectos-recovery.efi`: systemd UKIs, each embedding the kernel, initramfs and fixed command line.
+- `EFI/BOOT/`: distribution-signed shim, GRUB and MokManager staged from installed packages.
 - `SelectOS-native-experimental.img`: separate GPT/FAT32 ESP image.
 
 The kernel build records source digest, config and build tool versions in
@@ -59,7 +63,7 @@ still required before the entire image build is independent of that source.
 
 ## Recovery behavior
 
-The recovery GRUB entry asks PID 1 to open a local shell on `/dev/console`.
+The recovery UKI embeds `selectos.recovery=1` and asks PID 1 to open a local shell on `/dev/console`.
 Mount failures are logged and do not silently stop PID 1; an EFI scanner
 failure opens the recovery console. If no usable console exists, PID 1 remains
 in a safe diagnostic loop. This is a basic recovery facility, not yet a full
@@ -82,8 +86,7 @@ layouts, and all Linux distributions are not covered.
 
 ## Secure Boot
 
-The GNU-EFI application and kernel are unsigned by default. An operator may
-create separately signed copies using the optional helper:
+The normal and recovery UKIs, plus the experimental UEFI manager, are unsigned by default. An operator may create separately signed copies using the optional helper:
 
 ```sh
 SELECTOS_SECURE_BOOT_KEY=/secure/offline/selectos.key \
@@ -94,16 +97,12 @@ SELECTOS_USE_SIGNED_ARTIFACTS=1 \
   bash scripts/build-native-image.sh
 ```
 
-Private keys must remain outside the repository and build artifacts. Signing
-the SelectOS application and kernel does not sign the shim/GRUB first-stage
-binaries. The complete firmware → shim/GRUB → SelectOS manager/kernel trust
-chain, key enrollment and Secure Boot boot must be verified separately. See
+Private keys must remain outside the repository and build artifacts. The first stage is sourced from distribution-signed shim/GRUB/MokManager packages. The UKI signature covers the kernel, initramfs and embedded command line together. The operator must enroll the signing certificate in the machine's supported trust database (typically MOK when using shim). The complete firmware → shim → GRUB → UKI trust chain, key enrollment and Secure Boot boot must still be verified on target firmware. See
 [SECURE-BOOT.md](SECURE-BOOT.md).
 
 ## Validation and release limits
 
-CI compiles the EFI application and pinned kernel, builds the initramfs and
-image, checks manifests, and runs source/QEMU tests. A successful build does
+CI compiles the EFI application and pinned kernel, builds and compares two initramfs outputs, builds normal/recovery UKIs, packages distribution-signed first-stage assets, checks manifests, and runs both the EFI-manager handoff test and full Native GPT/ESP normal/recovery QEMU boots. A successful build does
 not prove Windows/Linux boot handoff on every device. Physical UEFI testing
 remains required; use [PHYSICAL-UEFI-VALIDATION.md](PHYSICAL-UEFI-VALIDATION.md).
 
