@@ -178,12 +178,36 @@ try:
         raise RuntimeError("Timed out waiting for SelectOS filesystem scan diagnostics")
     if scan_result == "empty":
         raise RuntimeError("SelectOS started but discovered zero allowlisted EFI loaders")
+    def serial_contains(needle):
+        try:
+            with open(serial_log, "r", errors="replace") as log:
+                return needle in log.read()
+        except FileNotFoundError:
+            return False
+
+    def wait_for_serial(needle, timeout_seconds, description):
+        deadline = time.time() + timeout_seconds
+        while time.time() < deadline:
+            if serial_contains(needle):
+                return
+            if proc.poll() is not None:
+                raise RuntimeError(f"QEMU exited while waiting for {description}")
+            time.sleep(0.2)
+        raise RuntimeError(f"Timed out waiting for {description}")
+
+    # Exercise bounds checking before the valid handoff. Invalid input must
+    # not call LoadImage or leave the manager; dismiss the error and retry.
+    qmp("human-monitor-command", {"command-line": "sendkey 9"})
+    qmp("human-monitor-command", {"command-line": "sendkey ret"})
+    wait_for_serial("Invalid selection.", 10, "invalid-selection diagnostic")
+    qmp("human-monitor-command", {"command-line": "sendkey spc"})
+    wait_for_serial("Enter entry number", 10, "menu retry after invalid selection")
     qmp("human-monitor-command", {"command-line": "sendkey 1"})
-    time.sleep(0.3)
     qmp("human-monitor-command", {"command-line": "sendkey ret"})
 
     # Poll the FAT marker itself: this is the authoritative proof that the
-    # child EFI application executed, not merely that QMP accepted key input.
+    # selected child EFI application executed, not merely that QMP accepted
+    # key input. Then verify StartImage returned and the menu remained usable.
     deadline = time.time() + 30
     while time.time() < deadline:
         result = subprocess.run(
@@ -199,6 +223,16 @@ try:
         time.sleep(0.25)
     else:
         raise RuntimeError("Timed out waiting for child EFI handoff marker")
+    wait_for_serial(
+        "The selected loader returned control to SelectOS.",
+        10,
+        "manager recovery after child loader returned",
+    )
+    wait_for_serial(
+        "Enter entry number",
+        10,
+        "manager menu after child loader returned",
+    )
 finally:
     try:
         sock.close()
