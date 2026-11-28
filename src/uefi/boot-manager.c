@@ -268,67 +268,77 @@ static VOID PauseForKey(VOID) {
 static EFI_FILE_HANDLE OpenPathFromRoot(EFI_FILE_HANDLE Root, UINTN LoaderIndex) {
     EFI_FILE_HANDLE Current = Root;
     BOOLEAN OwnsCurrent = FALSE;
-    UINTN i, PrefixCount = LoaderPrefixCount(LoaderIndex);
-    if (Root == NULL || PrefixCount == 0) return NULL;
+    CHAR16 Path[128];
+    UINTN Length = 0, Start = 0, ComponentIndex = 0;
+    EFI_STATUS Status;
+
+    if (Root == NULL || !BuildLoaderPath(LoaderIndex, Path,
+                                         sizeof(Path) / sizeof(Path[0]))) {
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
-    if (LoaderIndex == 2) {
-        CHAR16 Marker[] = L"SELECTOS_PATH_ENTRY\r\n";
-        uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+        if (LoaderIndex == 2) {
+            CHAR16 Marker[] = L"SELECTOS_PATH_BUILD_FAILED\r\n";
+            uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+        }
+#endif
+        return NULL;
     }
-#endif
-    /* Build writable UTF-16 path buffers from ASCII literals in this function. */
-    for (i = 0; i < PrefixCount; ++i) {
+
+    /* Open one path component relative to the directory opened so far.
+     * Root belongs to the caller and is never closed here. Every child handle
+     * is closed exactly once, after its successor has been opened or on error.
+     */
+    while (Path[Length] != 0) {
+        ++Length;
+        if (Length >= sizeof(Path) / sizeof(Path[0])) return NULL;
+    }
+    while (Start < Length) {
         EFI_FILE_HANDLE Next = NULL;
-        EFI_STATUS OpenStatus;
-        CHAR16 FileName[128];
-        if (!BuildLoaderPrefix(LoaderIndex, i, FileName, sizeof(FileName) / sizeof(FileName[0]))) {
-            if (OwnsCurrent) uefi_call_wrapper(Current->Close, 1, Current);
-            return NULL;
+        UINTN End = Start;
+        CHAR16 Saved;
+
+        while (End < Length && Path[End] != L'\\') ++End;
+        if (End == Start) {
+            ++Start; /* Ignore the leading/root separator. */
+            continue;
         }
+        Saved = Path[End];
+        Path[End] = 0;
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
         if (LoaderIndex == 2) {
-            if (i == 0) { CHAR16 M[] = L"SELECTOS_COMPONENT_EFI\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-            else if (i == 1) { CHAR16 M[] = L"SELECTOS_COMPONENT_UBUNTU\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-            else if (i == 2) { CHAR16 M[] = L"SELECTOS_COMPONENT_GRUB\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+            if (ComponentIndex == 0) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_EFI\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+            else if (ComponentIndex == 1) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_UBUNTU\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+            else if (ComponentIndex == 2) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_GRUB\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
         }
 #endif
-        OpenStatus = uefi_call_wrapper(Root->Open, 5, Root, &Next,
-                                       FileName, (UINT64)EFI_FILE_MODE_READ, (UINT64)0);
+        Status = uefi_call_wrapper(Current->Open, 5, Current, &Next,
+                                   &Path[Start], (UINT64)EFI_FILE_MODE_READ,
+                                   (UINT64)0);
+        Path[End] = Saved;
+        if (EFI_ERROR(Status) || Next == NULL) {
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
-        if (LoaderIndex == 2) {
-            if (EFI_ERROR(OpenStatus) || Next == NULL) {
-                if (OpenStatus == EFI_NOT_FOUND) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_NOT_FOUND\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_ACCESS_DENIED) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_ACCESS_DENIED\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_INVALID_PARAMETER) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_INVALID_PARAMETER\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_UNSUPPORTED) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_UNSUPPORTED\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_DEVICE_ERROR) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_DEVICE_ERROR\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_NO_MEDIA) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_NO_MEDIA\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_MEDIA_CHANGED) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_MEDIA_CHANGED\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_TIMEOUT) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_TIMEOUT\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_COMPROMISED_DATA) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_COMPROMISED_DATA\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else if (OpenStatus == EFI_SUCCESS && Next == NULL) { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_SUCCESS_NULL_HANDLE\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-                else { CHAR16 M[] = L"SELECTOS_COMPONENT_STATUS_OTHER\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
-            } else {
-                CHAR16 M[] = L"SELECTOS_PATH_COMPONENT_OPENED\r\n";
-                uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M);
+            if (LoaderIndex == 2) {
+                CHAR16 Marker[] = L"SELECTOS_OPEN_COMPONENT_FAILED\r\n";
+                uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+                LocalPrint(L"UEFI component open status: %r\r\n", Status);
             }
-        }
 #endif
-        if (EFI_ERROR(OpenStatus) || Next == NULL) {
+            if (Next != NULL) uefi_call_wrapper(Next->Close, 1, Next);
             if (OwnsCurrent) uefi_call_wrapper(Current->Close, 1, Current);
             return NULL;
         }
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+        if (LoaderIndex == 2) {
+            CHAR16 Marker[] = L"SELECTOS_OPEN_COMPONENT_OK\r\n";
+            uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+        }
+#endif
         if (OwnsCurrent) uefi_call_wrapper(Current->Close, 1, Current);
         Current = Next;
         OwnsCurrent = TRUE;
+        ++ComponentIndex;
+        Start = End + 1;
     }
-#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
-    if (LoaderIndex == 2) {
-        CHAR16 Marker[] = L"SELECTOS_PATH_FINAL_OPENED\r\n";
-        uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
-    }
-#endif
-    return Current;
+    return OwnsCurrent ? Current : NULL;
 }
 static BOOLEAN FileExists(EFI_FILE_HANDLE Root, UINTN LoaderIndex) {
     EFI_FILE_HANDLE File = OpenPathFromRoot(Root, LoaderIndex);
@@ -431,8 +441,8 @@ static VOID ScanFilesystems(EFI_HANDLE ImageHandle) {
             if (LoadedImage != NULL && Handles[i] == LoadedImage->DeviceHandle) continue;
             ScanVolume(Handles[i]);
         }
-        uefi_call_wrapper(BS->FreePool, 1, Handles);
     }
+    if (Handles != NULL) uefi_call_wrapper(BS->FreePool, 1, Handles);
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
     if (EntryCount == 0) {
         CHAR16 Marker[] = L"SELECTOS_SCAN_ZERO_ENTRIES\r\n";
@@ -490,6 +500,7 @@ static EFI_DEVICE_PATH_PROTOCOL *BuildFileDevicePath(EFI_HANDLE Device, const CH
     EFI_DEVICE_PATH_PROTOCOL *Base = NULL, *Node, *Result;
     EFI_STATUS Status;
     UINTN BaseSize = 0, NodeLength, PathChars = 0, FileNodeSize, BasePrefix, TotalSize, i;
+    if (Device == NULL || Path == NULL) return NULL;
     Status = uefi_call_wrapper(BS->HandleProtocol, 3, Device, &DevicePathProtocol, (VOID **)&Base);
     if (EFI_ERROR(Status) || Base == NULL) return NULL;
 
@@ -502,8 +513,8 @@ static EFI_DEVICE_PATH_PROTOCOL *BuildFileDevicePath(EFI_HANDLE Device, const CH
             BaseSize += NodeLength;
             break;
         }
+        if (BaseSize > 65536 - NodeLength) return NULL;
         BaseSize += NodeLength;
-        if (BaseSize > 65536) return NULL;
         Node = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)Node + NodeLength);
     }
 
@@ -553,7 +564,7 @@ static EFI_STATUS LaunchEntry(EFI_HANDLE ImageHandle, const BOOT_ENTRY *Entry) {
         LocalPrint(L"Loader returned: %s\r\n", ExitData);
         uefi_call_wrapper(BS->FreePool, 1, ExitData);
     }
-    uefi_call_wrapper(BS->UnloadImage, 1, ChildImage);
+    if (ChildImage != NULL) uefi_call_wrapper(BS->UnloadImage, 1, ChildImage);
     return Status;
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {

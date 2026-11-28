@@ -14,6 +14,11 @@ grep -q 'L"selectos-debug.log"' "$SRC"
 grep -q 'SELECTOS_SCAN_RETURNED' "$SRC"
 grep -q 'BuildFileDevicePath' "$SRC"
 grep -q 'OpenPathFromRoot' "$SRC"
+grep -q 'Current->Open' "$SRC"
+if sed -n '/static EFI_FILE_HANDLE OpenPathFromRoot(/,/^static BOOLEAN FileExists(/p' "$SRC" | grep -q 'Root->Open'; then
+  echo "UEFI path traversal must open each component relative to the current directory." >&2
+  exit 1
+fi
 grep -q '#define KNOWN_LOADER_COUNT 10' "$SRC"
 grep -q 'CopyAsciiToChar16' "$SRC"
 grep -q 'BuildLoaderPrefix' "$SRC"
