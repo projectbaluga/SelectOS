@@ -51,7 +51,7 @@ jobs:
             gcc g++ make binutils gnu-efi parted dosfstools util-linux \
             gzip cpio busybox-static coreutils file qemu-system-x86 ovmf mtools \
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
-            dwarves rsync curl xz-utils
+            dwarves rsync curl xz-utils shim-signed grub-efi-amd64-signed grub-efi-amd64-bin
 
       - name: Extract legacy compatibility and EFI first-stage assets
         shell: bash
@@ -91,14 +91,14 @@ jobs:
             [[ -s "$file" ]] || { echo "::error::Extraction failed: $file"; exit 1; }
           done
 
-      - name: Validate shell syntax and regression tests
+      - name: Prepare Native first-stage from signed distro packages\n        run: bash scripts/prepare-native-bootloader.sh\n\n      - name: Validate shell syntax and regression tests
         run: |
           bash -n scripts/build-image.sh
           bash -n scripts/build-native-initramfs.sh
           bash -n scripts/build-native-kernel.sh
           bash -n scripts/build-native-image.sh
           bash -n scripts/build-uefi-loader.sh
-          bash -n scripts/sign-native-efi.sh
+          bash -n scripts/sign-native-efi.sh\n          bash -n scripts/prepare-native-bootloader.sh
           bash -n src/native-initramfs/init
           bash -n src/native-initramfs/efi-menu
           bash -n tests/test-native-image-builder.sh
@@ -145,7 +145,7 @@ jobs:
           test -s dist/native/selectos.efi
           test -s dist/native/SelectOS-native-experimental.img
           grep -q '^PRODUCTION_READY=false$' dist/native/IMAGE-BUILD-INFO.txt
-          grep -q '^BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^BOOT_ARCHITECTURE=distribution-signed-shim-grub-native-kernel-or-uefi-loader-menu$' dist/native/IMAGE-BUILD-INFO.txt
           grep -q '^RECOVERY_MODE=selectos.recovery=1$' dist/native/IMAGE-BUILD-INFO.txt
           grep -q '^UEFI_APP_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
           grep -q '^KERNEL_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
