@@ -58,7 +58,11 @@ find "$WORK/root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
     cpio --reproducible --null -o --format=newc --owner=0:0 2>"$WORK/cpio.log" | \
     gzip -n -9 > "$OUT/select-native.img"
 )
-cat > "$OUT/BUILD-INFO.txt" <<'INFO'
+BUSYBOX_VERSION="$("$BUSYBOX" 2>&1 | head -n 1)"
+BLKID_VERSION="$("$BLKID_BIN" --version 2>&1 | head -n 1)"
+CPIO_VERSION="$(cpio --version 2>&1 | head -n 1)"
+GZIP_VERSION="$(gzip --version 2>&1 | head -n 1)"
+cat > "$OUT/BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
@@ -66,7 +70,12 @@ OS_DISCOVERY=read-only-efi-esp-scan
 BOOT_SELECTOR=keyboard-menu-selection-record-only
 UEFI_CHAINLOADER=not-implemented
 PRODUCTION_READY=false
-WARNING=Experimental diagnostic initramfs; menu does not execute EFI loaders or change firmware boot settings.\nSOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH\nBUSYBOX_VERSION=$("$BUSYBOX" 2>&1 | head -n 1)\nBLKID_VERSION=$("$BLKID_BIN" --version 2>&1 | head -n 1)\nCPIO_VERSION=$(cpio --version 2>&1 | head -n 1)\nGZIP_VERSION=$(gzip --version 2>&1 | head -n 1)
+WARNING=Experimental diagnostic initramfs; menu does not execute EFI loaders or change firmware boot settings.
+SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH
+BUSYBOX_VERSION=$BUSYBOX_VERSION
+BLKID_VERSION=$BLKID_VERSION
+CPIO_VERSION=$CPIO_VERSION
+GZIP_VERSION=$GZIP_VERSION
 INFO
 (
   cd "$OUT"
