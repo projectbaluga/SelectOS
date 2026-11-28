@@ -9,7 +9,8 @@ on:
       - "scripts/build-native-kernel.sh"
       - "scripts/build-native-image.sh"
       - "scripts/build-uefi-loader.sh"
-      - "scripts/sign-native-efi.sh"\n      - "scripts/prepare-native-bootloader.sh"
+      - "scripts/sign-native-efi.sh"
+      - "scripts/prepare-native-bootloader.sh"
       - "src/native-initramfs/**"
       - "src/uefi/**"
       - "config/**"
@@ -17,7 +18,8 @@ on:
       - "tests/test-native-efi-menu.sh"
       - "tests/test-native-recovery.sh"
       - "tests/test-uefi-loader.sh"
-      - "tests/test-qemu-ovmf-handoff.sh"\n      - "tests/test-qemu-native-image-boot.sh"
+      - "tests/test-qemu-ovmf-handoff.sh"
+      - "tests/test-qemu-native-image-boot.sh"
       - "tests/uefi-handoff-child.c"
       - "tests/test-efi-discovery.py"
       - "tests/test-boot-selector.py"
@@ -91,14 +93,18 @@ jobs:
             [[ -s "$file" ]] || { echo "::error::Extraction failed: $file"; exit 1; }
           done
 
-      - name: Prepare Native first-stage from signed distro packages\n        run: bash scripts/prepare-native-bootloader.sh\n\n      - name: Validate shell syntax and regression tests
+      - name: Prepare Native first-stage from signed distro packages
+        run: bash scripts/prepare-native-bootloader.sh
+
+      - name: Validate shell syntax and regression tests
         run: |
           bash -n scripts/build-image.sh
           bash -n scripts/build-native-initramfs.sh
           bash -n scripts/build-native-kernel.sh
           bash -n scripts/build-native-image.sh
           bash -n scripts/build-uefi-loader.sh
-          bash -n scripts/sign-native-efi.sh\n          bash -n scripts/prepare-native-bootloader.sh
+          bash -n scripts/sign-native-efi.sh
+          bash -n scripts/prepare-native-bootloader.sh
           bash -n src/native-initramfs/init
           bash -n src/native-initramfs/efi-menu
           bash -n tests/test-native-image-builder.sh
@@ -192,6 +198,9 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Run QEMU/OVMF UEFI handoff integration test
+      - name: Run full Native GPT/ESP QEMU boot and recovery tests
+        run: bash tests/test-qemu-native-image-boot.sh
+
+      - name: Run UEFI manager handoff integration test
         run: bash tests/test-qemu-ovmf-handoff.sh
 
