@@ -23,7 +23,7 @@ cleanup() {
 if [[ -z "${SELECTOS_KERNEL_WORK:-}" ]]; then mkdir -p "$WORK"; fi
 trap cleanup EXIT
 
-for cmd in curl sha256sum tar xz make gcc ld bc bison flex perl python3 rsync head date install cp; do
+for cmd in curl sha256sum tar xz make gcc ld bc bison flex perl python3 rsync head date install cp dpkg-query; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "ERROR: Missing kernel build dependency: $cmd" >&2
     echo "Debian/Ubuntu: build-essential bc bison flex libssl-dev libelf-dev libncurses-dev dwarves rsync curl xz-utils" >&2
