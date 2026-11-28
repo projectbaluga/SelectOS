@@ -17,10 +17,14 @@ command -v sbverify >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbveri
   exit 1
 }
 umask 077
+TEMP_FILES=()
+cleanup() { for path in "${TEMP_FILES[@]}"; do rm -f -- "$path"; done; }
+trap cleanup EXIT
 for name in selectos.efi vmlinuz; do
   source="$OUT/$name"
   temporary="$OUT/$name.signed.tmp"
   signed="$OUT/$name.signed"
+  TEMP_FILES+=("$temporary")
   [[ ! -e "$signed" ]] || { echo "ERROR: Refusing to overwrite $signed" >&2; exit 1; }
   sbsign --key "$KEY" --cert "$CERT" --output "$temporary" "$source"
   sbverify --cert "$CERT" "$temporary"
