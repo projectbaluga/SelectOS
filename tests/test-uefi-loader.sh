@@ -45,3 +45,12 @@ grep -q 'EFI_SECURITY_VIOLATION' "$SRC"
 grep -q -- '-march=x86-64' "$ROOT/scripts/build-uefi-loader.sh"
 grep -q -- '-mno-sse4.1' "$ROOT/scripts/build-uefi-loader.sh"
 echo "UEFI loader source safety checks passed."
+
+# Selection must validate input before indexing the entry array and must
+# report all loader outcomes without silently leaving the menu.
+grep -q 'if (Selection > EntryCount)' "$SRC"
+grep -q 'Status = LaunchEntry(ImageHandle, &Entries\[Selection - 1\]);' "$SRC"
+grep -q 'The selected loader returned control to SelectOS.' "$SRC"
+grep -q 'Could not start the selected loader:' "$SRC"
+grep -q 'Use a trusted signed loader; Secure Boot was not changed.' "$SRC"
+grep -q 'UnloadImage' "$SRC"

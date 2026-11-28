@@ -20,7 +20,9 @@ Implemented:
 - Recovery boot passes `selectos.recovery=1` to PID 1 and opens a local
   BusyBox shell on the firmware/GRUB console. Mount failures are logged;
   scanner failure requests recovery.
+- The UEFI manager now has an actual allowlisted loader launch path: it builds a file device path, calls UEFI `LoadImage` and `StartImage`, reports Secure Boot rejection and other failures, unloads returned child images, and returns to its menu when a child loader exits. It does not modify BootOrder/BootNext or enroll keys.
 - The optional signing helper signs the normal and recovery UKIs (covering kernel, initramfs and embedded command line), the experimental manager, and a diagnostic kernel copy; it verifies signatures against the supplied certificate.
+- The OVMF handoff test exercises invalid selection, a successful child EFI application writing a marker and returning, a second child returning EFI_ABORTED, error reporting, and the manager menu retry path. This proves the UEFI manager's generic child-app handoff and failure recovery in QEMU; it does not prove Windows or distribution-specific Linux boot success.
 
 ## Important architecture boundaries
 
@@ -36,7 +38,7 @@ The Native kernel, initramfs, UKIs and first-stage shim/GRUB/MokManager packages
 
 The kernel source archive is version- and SHA-256-pinned, and its config is
 tracked. Initramfs file ordering, ownership, timestamps and gzip headers are
-normalized. Compiler, binutils, BusyBox, util-linux, cpio, gzip, systemd-ukify and host package versions can still vary; they are recorded, but the build runner and apt package snapshot are not pinned to immutable digests. CI rebuilds the initramfs twice from identical inputs and compares archive and metadata. Kernel identity/config timestamps are normalized, but an independent second kernel build is not yet compared. Full pipeline bit-for-bit reproducibility is therefore not claimed.
+normalized. Compiler, binutils, BusyBox, util-linux, cpio, gzip, systemd-ukify and host package versions can still vary; they are recorded, but the build runner and apt package snapshot are not pinned to immutable digests. CI rebuilds the initramfs twice from identical inputs and compares archive and metadata. The kernel pipeline now performs an independent clean build and compares the kernel image, final config, build metadata, and checksum manifest byte-for-byte against the primary build. This comparison is the acceptance test for the exact CI toolchain; if it fails, the build is not reproducible and the difference must be fixed before release. Full pipeline bit-for-bit reproducibility is still not claimed because the runner image, apt repository state, signed bootloader package inputs, and complete image packaging environment are not yet immutable-pinned.
 
 ## Tests
 
@@ -47,6 +49,7 @@ bash tests/test-native-efi-menu.sh
 bash tests/test-native-recovery.sh
 bash tests/test-uefi-loader.sh
 bash tests/test-qemu-ovmf-handoff.sh
+bash tests/test-native-kernel-reproducibility.sh
 bash tests/test-qemu-native-image-boot.sh
 sudo bash tests/test-native-reproducibility.sh
 ```
@@ -58,12 +61,13 @@ be checked for the exact commit before claiming they pass.
 ## Not implemented / not validated
 
 1. A dated immutable apt snapshot and package-version lock for shim/GRUB/MokManager and the build toolchain.
-2. Full recovery/rollback, filesystem repair, automatic fallback after all
+2. Broader filesystem-based EFI loader discovery beyond the current explicit Windows, Ubuntu, Debian, Fedora, openSUSE, systemd-boot and rEFInd path allowlist; no generic fallback loader is launched because that could recursively relaunch SelectOS from removable media.
+3. Full recovery/rollback, filesystem repair, automatic fallback after all
    kernel/firmware failures, and production-grade diagnostics.
-3. Full immutable host toolchain/container pinning and a second independent kernel-build comparison.
-4. Verified Secure Boot chain including MOK enrollment and Secure-Boot-enabled OVMF/physical firmware testing.
-5. Physical UEFI compatibility testing across vendors and storage controllers.
-6. Production Windows/Linux loader handoff across supported hardware.
+4. Full immutable host toolchain/container pinning and bit-for-bit reproducibility of the complete image.
+5. Verified Secure Boot chain including MOK enrollment and Secure-Boot-enabled OVMF/physical firmware testing.
+6. Physical UEFI compatibility testing across vendors and storage controllers.
+7. Production Windows/Linux loader handoff across supported hardware and OS versions.
 
 This code does not yet qualify as a complete production login-free
 multi-boot release. Keep the known working boot path available and do not
