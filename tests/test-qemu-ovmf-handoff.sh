@@ -41,6 +41,8 @@ build_efi() {
   local extra_flags=()
   if [[ "$name" == "boot-manager" ]]; then
     extra_flags+=(-DSELECTOS_QEMU_TEST_DIAGNOSTICS)
+  elif [[ "$name" == "handoff-child-failure" ]]; then
+    extra_flags+=(-DSELECTOS_QEMU_TEST_FAILURE)
   fi
   gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \
     -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
@@ -55,6 +57,7 @@ build_efi() {
 }
 build_efi "$ROOT/src/uefi/boot-manager.c" "$WORK/selectos.efi" boot-manager
 build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64.efi" handoff-child
+build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64-failure.efi" handoff-child-failure
 
 # Use the distribution-signed GRUB EFI binary staged for the Native image as
 # the firmware fallback. GRUB then chainloads the
@@ -93,6 +96,7 @@ mmd -i "$FAT_IMAGE" ::/EFI
 mmd -i "$FAT_IMAGE" ::/EFI/BOOT
 mmd -i "$FAT_IMAGE" ::/EFI/SelectOS
 mmd -i "$FAT_IMAGE" ::/EFI/ubuntu
+mmd -i "$FAT_IMAGE" ::/EFI/debian
 mmd -i "$FAT_IMAGE" ::/boot
 mmd -i "$FAT_IMAGE" ::/boot/grub
 mcopy -i "$FAT_IMAGE" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
@@ -101,6 +105,7 @@ mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/ubuntu/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/selectos.efi" ::/EFI/SelectOS/selectos.efi
 mcopy -i "$FAT_IMAGE" "$WORK/grubx64.efi" ::/EFI/ubuntu/grubx64.efi
+mcopy -i "$FAT_IMAGE" "$WORK/grubx64-failure.efi" ::/EFI/debian/grubx64.efi
 mdir -i "$FAT_IMAGE" ::/EFI/BOOT
 mdir -i "$FAT_IMAGE" ::/EFI/SelectOS
 mdir -i "$FAT_IMAGE" ::/EFI/ubuntu
@@ -251,7 +256,40 @@ try:
         "Enter entry number",
         3,
         10,
-        "manager menu after child loader returned",
+        "manager menu after successful child loader returned",
+    )
+
+    # The second discovered loader intentionally returns EFI_ABORTED after
+    # writing a separate marker. SelectOS must report the failed child and
+    # keep the manager interactive rather than exiting or leaking the handle.
+    qmp("human-monitor-command", {"command-line": "sendkey 2"})
+    time.sleep(0.3)
+    qmp("human-monitor-command", {"command-line": "sendkey ret"})
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        result = subprocess.run(
+            ["mtype", "-i", image, "::/handoff-fail.ok"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+        )
+        if result.returncode == 0:
+            if result.stdout.strip() != b"SELECTOS_QEMU_OVMF_HANDOFF_OK":
+                raise RuntimeError("Failing child EFI application wrote an unexpected marker")
+            break
+        if proc.poll() is not None:
+            raise RuntimeError("QEMU exited before the failing child marker appeared")
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("Timed out waiting for failing child EFI marker")
+    wait_for_serial(
+        "Could not start the selected loader:",
+        10,
+        "EFI_ABORTED child-loader error report",
+    )
+    wait_for_serial_count(
+        "Enter entry number",
+        4,
+        10,
+        "manager menu after failed child loader returned",
     )
 finally:
     try:
