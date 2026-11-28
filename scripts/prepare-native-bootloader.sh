@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT="$ROOT/dist/native/EFI/BOOT"
-for cmd in dpkg-query find install file sha256sum; do
+for cmd in dpkg-query find install file sha256sum sbverify; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: missing command: $cmd" >&2; exit 1; }
 done
 packages=(shim-signed grub-efi-amd64-signed grub-efi-amd64-bin)
@@ -18,7 +18,7 @@ find_first() {
   [[ -n "$found" && -s "$found" ]] || { echo "ERROR: cannot locate packaged bootloader file: $pattern" >&2; exit 1; }
   printf '%s\n' "$found"
 }
-SHIM="$(find_first 'shimx64.efi.signed')"
+SHIM="$(find_first 'shimx64.efi.signed.latest')"
 GRUB="$(find_first 'grubx64.efi.signed')"
 MOK="$(find_first 'mmx64.efi')"
 mkdir -p "$OUT"
@@ -31,6 +31,7 @@ for f in "$OUT/BOOTX64.EFI" "$OUT/grubx64.efi" "$OUT/mmx64.efi"; do
     file "$f" >&2
     exit 1
   }
+  sbverify --list "$f" >/dev/null || { echo "ERROR: EFI binary lacks a valid Authenticode signature: $f" >&2; exit 1; }
 done
 {
   echo 'BOOTLOADER_SOURCE=distribution-signed-packages'
@@ -39,8 +40,9 @@ done
     dpkg-query -W -f='${Version}\n' "$package"
   done
   printf 'SHIM_SOURCE=%s\nGRUB_SOURCE=%s\nMOKMANAGER_SOURCE=%s\n' "$SHIM" "$GRUB" "$MOK"
-  echo 'SHIM_SIGNATURE_EXPECTED=true'
-  echo 'GRUB_SIGNATURE_EXPECTED=true'
+  echo 'SHIM_SIGNATURE_PRESENT=true'
+  echo 'GRUB_SIGNATURE_PRESENT=true'
+  echo 'MOKMANAGER_SIGNATURE_PRESENT=true'
 } > "$ROOT/dist/native/BOOTLOADER-BUILD-INFO.txt"
 (
   cd "$ROOT"
