@@ -63,7 +63,7 @@ cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
-BOOT_SELECTOR=uefi-stage-menu-experimental
+BOOT_SELECTOR=grub-native-menu-with-uefi-handoff
 OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
 UEFI_APP_SIGNED=$SIGNED_STATUS
@@ -97,7 +97,12 @@ WARNING=Experimental boot chain; firmware trust, first-stage signatures, QEMU/OV
 INFO
 OUT_FOR_SUM="$OUT"
 case "$OUT" in "$ROOT"/*) OUT_FOR_SUM="${OUT#"$ROOT"/}" ;; esac
-(cd "$ROOT" && sha256sum "$OUT_FOR_SUM" "dist/native/vmlinuz" "dist/native/select-native.img" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt" > "dist/native/IMAGE-SHA256SUMS")
+SUM_FILES=("$OUT_FOR_SUM" "dist/native/vmlinuz" "dist/native/select-native.img" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt")
+if [[ "$SIGNED_STATUS" == "true" ]]; then
+  SUM_FILES+=("dist/native/vmlinuz.signed" "dist/native/selectos.efi.signed")
+  [[ ! -s "$DIST/SECURE-BOOT-SIGNING-INFO.txt" ]] || SUM_FILES+=("dist/native/SECURE-BOOT-SIGNING-INFO.txt")
+fi
+(cd "$ROOT" && sha256sum "${SUM_FILES[@]}" > "dist/native/IMAGE-SHA256SUMS")
 file "$DIST/selectos.efi"; file "$OUT"
 echo "Experimental native image created: $OUT"
 echo "WARNING: UEFI handoff is experimental and the image is not production-ready."
