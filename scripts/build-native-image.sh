@@ -48,10 +48,14 @@ install -m 0644 "${DIST}/EFI/BOOT/grubx64.efi" "$MNT/EFI/BOOT/grubx64.efi"
 install -m 0644 "${DIST}/EFI/BOOT/mmx64.efi" "$MNT/EFI/BOOT/mmx64.efi"
 install -m 0644 "${ROOT}/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
-  install -m 0644 "${DIST}/selectos.efi.signed" "$MNT/EFI/SelectOS/selectos.efi"\n  install -m 0644 "${DIST}/selectos-native.efi.signed" "$MNT/EFI/SelectOS/selectos-native.efi"\n  install -m 0644 "${DIST}/selectos-recovery.efi.signed" "$MNT/EFI/SelectOS/selectos-recovery.efi"
+  install -m 0644 "${DIST}/selectos.efi.signed" "$MNT/EFI/SelectOS/selectos.efi"
+  install -m 0644 "${DIST}/selectos-native.efi.signed" "$MNT/EFI/SelectOS/selectos-native.efi"
+  install -m 0644 "${DIST}/selectos-recovery.efi.signed" "$MNT/EFI/SelectOS/selectos-recovery.efi"
   install -m 0644 "${DIST}/vmlinuz.signed" "$MNT/boot/vmlinuz"
 else
-  install -m 0644 "${DIST}/selectos.efi" "$MNT/EFI/SelectOS/selectos.efi"\n  install -m 0644 "${DIST}/selectos-native.efi" "$MNT/EFI/SelectOS/selectos-native.efi"\n  install -m 0644 "${DIST}/selectos-recovery.efi" "$MNT/EFI/SelectOS/selectos-recovery.efi"
+  install -m 0644 "${DIST}/selectos.efi" "$MNT/EFI/SelectOS/selectos.efi"
+  install -m 0644 "${DIST}/selectos-native.efi" "$MNT/EFI/SelectOS/selectos-native.efi"
+  install -m 0644 "${DIST}/selectos-recovery.efi" "$MNT/EFI/SelectOS/selectos-recovery.efi"
   install -m 0644 "${DIST}/vmlinuz" "$MNT/boot/vmlinuz"
 fi
 install -m 0644 "${DIST}/select-native.img" "$MNT/boot/select.img"
@@ -89,8 +93,8 @@ OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
 UEFI_APP_SIGNED=$SIGNED_STATUS
 KERNEL_SIGNED=$SIGNED_STATUS
-BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu
-RECOVERY_MODE=selectos.recovery=1
+BOOT_ARCHITECTURE=distribution-signed-shim-grub-uki-or-uefi-loader-menu
+RECOVERY_MODE=signed-recovery-uki-selectos.recovery=1
 KERNEL_VERSION=6.18.65
 PRODUCTION_READY=false
 WARNING=Experimental boot chain; firmware trust, first-stage signatures, QEMU/OVMF and physical hardware compatibility are not validated.
