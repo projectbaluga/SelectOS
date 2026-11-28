@@ -80,7 +80,7 @@ BOOT_ARCHITECTURE=distribution-signed-shim-grub-uki-or-uefi-loader-menu
 RECOVERY_MODE=signed-recovery-uki-selectos.recovery=1
 KERNEL_VERSION=6.18.65
 PRODUCTION_READY=false
-WARNING=Experimental boot chain; firmware trust, first-stage signatures and physical hardware compatibility are not validated.
+WARNING=Experimental boot chain; firmware trust/enrollment and physical hardware compatibility are not validated.
 INFO
 sync
 umount "$MNT"; rmdir "$MNT"; MNT=""
