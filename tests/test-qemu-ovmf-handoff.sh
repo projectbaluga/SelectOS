@@ -97,6 +97,7 @@ mmd -i "$FAT_IMAGE" ::/boot
 mmd -i "$FAT_IMAGE" ::/boot/grub
 mcopy -i "$FAT_IMAGE" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/BOOT/grub.cfg
+mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/ubuntu/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/selectos.efi" ::/EFI/SelectOS/selectos.efi
 mcopy -i "$FAT_IMAGE" "$WORK/grubx64.efi" ::/EFI/ubuntu/grubx64.efi
