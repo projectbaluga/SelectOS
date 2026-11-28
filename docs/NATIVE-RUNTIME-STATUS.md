@@ -22,7 +22,7 @@ Implemented:
   scanner failure requests recovery.
 - The UEFI manager now has an actual allowlisted loader launch path: it builds a file device path, calls UEFI `LoadImage` and `StartImage`, reports Secure Boot rejection and other failures, unloads returned child images, and returns to its menu when a child loader exits. It does not modify BootOrder/BootNext or enroll keys.
 - The optional signing helper signs the normal and recovery UKIs (covering kernel, initramfs and embedded command line), the experimental manager, and a diagnostic kernel copy; it verifies signatures against the supplied certificate.
-- The OVMF handoff test exercises invalid selection, a child EFI application writing a marker, child return, and the manager menu retry path. This proves the UEFI manager's generic child-app handoff in QEMU; it does not prove Windows or distribution-specific Linux boot success.
+- The OVMF handoff test exercises invalid selection, a successful child EFI application writing a marker and returning, a second child returning EFI_ABORTED, error reporting, and the manager menu retry path. This proves the UEFI manager's generic child-app handoff and failure recovery in QEMU; it does not prove Windows or distribution-specific Linux boot success.
 
 ## Important architecture boundaries
 
