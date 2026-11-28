@@ -59,6 +59,7 @@ jobs:
           bash -n src/native-initramfs/efi-menu
           bash -n tests/test-native-image-builder.sh
           bash -n tests/test-native-reproducibility.sh
+          bash -n tests/test-native-kernel-reproducibility.sh
           bash -n tests/test-native-efi-menu.sh
           bash -n tests/test-native-recovery.sh
           bash -n tests/test-uefi-loader.sh
@@ -82,6 +83,12 @@ jobs:
           SOURCE_DATE_EPOCH: "1767225600"
           SELECTOS_KERNEL_JOBS: "2"
         run: bash scripts/build-native-kernel.sh
+
+      - name: Rebuild pinned Native kernel independently and compare outputs
+        env:
+          SOURCE_DATE_EPOCH: "1767225600"
+          SELECTOS_KERNEL_JOBS: "2"
+        run: bash tests/test-native-kernel-reproducibility.sh
 
       - name: Build and compare two deterministic Native initramfs outputs
         env:
