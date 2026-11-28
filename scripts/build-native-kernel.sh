@@ -75,7 +75,7 @@ cp "$BUILD/.config" "$OUT/kernel.config"
 GCC_VERSION="$(gcc -dumpfullversion -dumpversion)"
 MAKE_VERSION="$(make --version | head -n 1)"
 LD_VERSION="$(ld --version | head -n 1)"
-HOST_OS_RELEASE="$(. /etc/os-release; printf \"%s %s\" \"$ID\" \"$VERSION_ID\")"
+HOST_OS_RELEASE="$(. /etc/os-release; printf '%s %s' "$ID" "$VERSION_ID")"
 GCC_PACKAGE_VERSION="$(dpkg-query -W -f='${Version}' gcc 2>/dev/null || true)"
 BINUTILS_PACKAGE_VERSION="$(dpkg-query -W -f='${Version}' binutils 2>/dev/null || true)"
 cat > "$OUT/KERNEL-BUILD-INFO.txt" <<INFO
