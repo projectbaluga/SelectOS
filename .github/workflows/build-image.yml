@@ -116,12 +116,12 @@ jobs:
           test -s dist/native/vmlinuz
           test -s dist/native/kernel.config
           test -s dist/native/KERNEL-BUILD-INFO.txt
-          sha256sum --check dist/native/KERNEL-SHA256SUMS
+          (cd dist/native && sha256sum --check KERNEL-SHA256SUMS SHA256SUMS)
           test -s dist/native/select-native.img
           test -s dist/native/selectos.efi
           test -s dist/native/selectos-native.efi
           test -s dist/native/selectos-recovery.efi
-          sha256sum --check dist/native/UKI-SHA256SUMS
+          (cd dist/native && sha256sum --check UKI-SHA256SUMS)
           test -s dist/native/SelectOS-native-experimental.img
           grep -q '^PRODUCTION_READY=false$' dist/native/IMAGE-BUILD-INFO.txt
           grep -q '^BOOT_ARCHITECTURE=distribution-signed-shim-grub-uki-or-uefi-loader-menu$' dist/native/IMAGE-BUILD-INFO.txt
