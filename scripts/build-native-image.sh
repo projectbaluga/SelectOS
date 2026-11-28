@@ -59,7 +59,7 @@ install -m 0644 "${ROOT}/config/grub-native.cfg" "$MNT/boot/grub/grub.cfg"
 install -m 0644 "${ROOT}/config/select.json" "$MNT/selectos.json"
 touch "$MNT/gate.marker"
 if [[ -d "${ROOT}/icons" ]]; then cp -r "${ROOT}/icons/." "$MNT/icons/"; fi
-cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<'INFO'
+cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
@@ -80,15 +80,15 @@ losetup -d "$LOOP"; LOOP=""
 trap - EXIT
 mv -- "$TMP_OUT" "$OUT"
 [[ -s "$OUT" ]] || { echo "ERROR: Native image was not created." >&2; exit 1; }
-cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<'INFO'
+cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
 BOOT_SELECTOR=uefi-stage-menu-experimental
 OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
-UEFI_APP_SIGNED=${SELECTOS_USE_SIGNED_ARTIFACTS:-false}
-KERNEL_SIGNED=${SELECTOS_USE_SIGNED_ARTIFACTS:-false}
+UEFI_APP_SIGNED=$SIGNED_STATUS
+KERNEL_SIGNED=$SIGNED_STATUS
 BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu
 RECOVERY_MODE=selectos.recovery=1
 KERNEL_VERSION=6.18.65
