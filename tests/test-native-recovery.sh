@@ -18,4 +18,9 @@ grep -q 'selectos-recovery.efi' "$GRUB"
 grep -q 'selectos.recovery=1' "$UKI_BUILDER"
 grep -q 'Recovery console requested' "$INIT"
 grep -q 'EFI scanner failed' "$INIT"
-echo "Native recovery boot regression checks passed."
+# Block devices such as QEMU's USB mass-storage disk can appear after PID 1.
+# Keep the bounded rescan in place so EFI discovery does not race enumeration.
+grep -q 'device_wait_limit=15' "$INIT"
+grep -q 'has_physical_block_device' "$INIT"
+grep -q 'bb mdev -s' "$INIT"
+echo "Native recovery and device-enumeration regression checks passed."
