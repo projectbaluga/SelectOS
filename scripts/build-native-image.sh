@@ -11,7 +11,7 @@ SIZE_MB="${SELECTOS_NATIVE_IMAGE_SIZE_MB:-512}"
 MNT="" LOOP="" PART=""
 SIGNED_STATUS=false
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then SIGNED_STATUS=true; fi
-required=("${ROOT}/EFI/BOOT/BOOTX64.EFI" "${ROOT}/EFI/BOOT/grubx64.efi" "${ROOT}/EFI/BOOT/mmx64.efi" "${ROOT}/EFI/BOOT/grub.cfg" "${ROOT}/config/grub-native.cfg" "${ROOT}/config/select.json" "${DIST}/vmlinuz" "${DIST}/select-native.img" "${DIST}/selectos.efi")
+required=("${DIST}/EFI/BOOT/BOOTX64.EFI" "${DIST}/EFI/BOOT/grubx64.efi" "${DIST}/EFI/BOOT/mmx64.efi" "${DIST}/BOOTLOADER-BUILD-INFO.txt" "${ROOT}/EFI/BOOT/grub.cfg" "${ROOT}/config/grub-native.cfg" "${ROOT}/config/select.json" "${DIST}/vmlinuz" "${DIST}/select-native.img" "${DIST}/selectos.efi")
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
   required+=("${DIST}/vmlinuz.signed" "${DIST}/selectos.efi.signed")
 fi
@@ -43,9 +43,9 @@ mkfs.vfat -F 32 -n SELECTOS "$PART"
 MNT="$(mktemp -d)"
 mount "$PART" "$MNT"
 mkdir -p "$MNT/EFI/BOOT" "$MNT/EFI/SelectOS" "$MNT/boot/grub" "$MNT/icons"
-install -m 0644 "${ROOT}/EFI/BOOT/BOOTX64.EFI" "$MNT/EFI/BOOT/BOOTX64.EFI"
-install -m 0644 "${ROOT}/EFI/BOOT/grubx64.efi" "$MNT/EFI/BOOT/grubx64.efi"
-install -m 0644 "${ROOT}/EFI/BOOT/mmx64.efi" "$MNT/EFI/BOOT/mmx64.efi"
+install -m 0644 "${DIST}/EFI/BOOT/BOOTX64.EFI" "$MNT/EFI/BOOT/BOOTX64.EFI"
+install -m 0644 "${DIST}/EFI/BOOT/grubx64.efi" "$MNT/EFI/BOOT/grubx64.efi"
+install -m 0644 "${DIST}/EFI/BOOT/mmx64.efi" "$MNT/EFI/BOOT/mmx64.efi"
 install -m 0644 "${ROOT}/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
   install -m 0644 "${DIST}/selectos.efi.signed" "$MNT/EFI/SelectOS/selectos.efi"
@@ -97,7 +97,7 @@ WARNING=Experimental boot chain; firmware trust, first-stage signatures, QEMU/OV
 INFO
 OUT_FOR_SUM="$OUT"
 case "$OUT" in "$ROOT"/*) OUT_FOR_SUM="${OUT#"$ROOT"/}" ;; esac
-SUM_FILES=("$OUT_FOR_SUM" "dist/native/vmlinuz" "dist/native/select-native.img" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt")
+SUM_FILES=("$OUT_FOR_SUM" "dist/native/BOOTLOADER-BUILD-INFO.txt" "dist/native/EFI/BOOT/BOOTX64.EFI" "dist/native/EFI/BOOT/grubx64.efi" "dist/native/EFI/BOOT/mmx64.efi" "dist/native/vmlinuz" "dist/native/select-native.img" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt")
 if [[ "$SIGNED_STATUS" == "true" ]]; then
   SUM_FILES+=("dist/native/vmlinuz.signed" "dist/native/selectos.efi.signed")
   [[ ! -s "$DIST/SECURE-BOOT-SIGNING-INFO.txt" ]] || SUM_FILES+=("dist/native/SECURE-BOOT-SIGNING-INFO.txt")
