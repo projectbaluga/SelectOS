@@ -3,7 +3,7 @@
 ## Current experimental scope
 
 SelectOS Native has a source-controlled Linux PID 1/initramfs and a separate
-pre-OS UEFI manager. It remains an experimental bring-up system, not a
+pre-OS UEFI manager and two systemd UKIs for normal and recovery boot. It remains an experimental bring-up system, not a
 production multi-boot release.
 
 Implemented:
@@ -16,14 +16,11 @@ Implemented:
 - Kernel build metadata records source hash, config and compiler/binutils
   versions. Initramfs staging normalizes timestamps, uses sorted newc cpio,
   and deterministic gzip headers.
-- GRUB is the Native image's first-stage menu and presents Native runtime,
-  recovery console and the experimental UEFI OS-loader manager as separate
-  choices.
+- The Native first stage is assembled from distribution-signed shim/GRUB/MokManager packages rather than the legacy image. GRUB presents a normal Native UKI, a separate recovery UKI, the experimental UEFI OS-loader manager, and a direct-kernel diagnostic fallback.
 - Recovery boot passes `selectos.recovery=1` to PID 1 and opens a local
   BusyBox shell on the firmware/GRUB console. Mount failures are logged;
   scanner failure requests recovery.
-- The optional signing helper creates separately signed EFI-manager and
-  kernel copies and verifies them against the supplied certificate.
+- The optional signing helper signs the normal and recovery UKIs (covering kernel, initramfs and embedded command line), the experimental manager, and a diagnostic kernel copy; it verifies signatures against the supplied certificate.
 
 ## Important architecture boundaries
 
@@ -33,21 +30,13 @@ runs later in the initramfs and cannot directly execute EFI applications.
 The Native boot flow therefore uses GRUB as one first-stage menu with three
 explicit paths; it does not mix UEFI Boot Services into PID 1.
 
-The Native kernel and initramfs are now built independently of the opaque
-compatibility image. The current build still extracts the shim/GRUB EFI
-first-stage binaries from `gate-test.img.gz`; a separately pinned and
-audited source for those binaries is still needed for a fully independent
-build.
+The Native kernel, initramfs, UKIs and first-stage shim/GRUB/MokManager packages are staged independently of `gate-test.img.gz`. Package versions and hashes are recorded. The apt repository snapshot and package versions are not yet locked to an immutable dated mirror.
 
 ## Reproducibility boundary
 
 The kernel source archive is version- and SHA-256-pinned, and its config is
 tracked. Initramfs file ordering, ownership, timestamps and gzip headers are
-normalized. Compiler, binutils, BusyBox, util-linux, cpio, gzip and host
-package versions can still vary; they are recorded, but the build container
-and every host package are not yet pinned to immutable digests. Therefore the
-pipeline is more reproducible, but full bit-for-bit reproducibility has not
-yet been claimed.
+normalized. Compiler, binutils, BusyBox, util-linux, cpio, gzip, systemd-ukify and host package versions can still vary; they are recorded, but the build runner and apt package snapshot are not pinned to immutable digests. CI rebuilds the initramfs twice from identical inputs and compares archive and metadata. Kernel identity/config timestamps are normalized, but an independent second kernel build is not yet compared. Full pipeline bit-for-bit reproducibility is therefore not claimed.
 
 ## Tests
 
@@ -58,6 +47,8 @@ bash tests/test-native-efi-menu.sh
 bash tests/test-native-recovery.sh
 bash tests/test-uefi-loader.sh
 bash tests/test-qemu-ovmf-handoff.sh
+bash tests/test-qemu-native-image-boot.sh
+sudo bash tests/test-native-reproducibility.sh
 ```
 
 Run the builders with the dependencies documented in
@@ -66,12 +57,11 @@ be checked for the exact commit before claiming they pass.
 
 ## Not implemented / not validated
 
-1. A complete independently sourced shim/GRUB bootloader chain.
+1. A dated immutable apt snapshot and package-version lock for shim/GRUB/MokManager and the build toolchain.
 2. Full recovery/rollback, filesystem repair, automatic fallback after all
    kernel/firmware failures, and production-grade diagnostics.
-3. Full toolchain/container pinning for bit-for-bit reproducible builds.
-4. Verified Secure Boot chain including first-stage loader trust and key
-   enrollment on representative firmware.
+3. Full immutable host toolchain/container pinning and a second independent kernel-build comparison.
+4. Verified Secure Boot chain including MOK enrollment and Secure-Boot-enabled OVMF/physical firmware testing.
 5. Physical UEFI compatibility testing across vendors and storage controllers.
 6. Production Windows/Linux loader handoff across supported hardware.
 
