@@ -557,7 +557,15 @@ static EFI_STATUS LaunchEntry(EFI_HANDLE ImageHandle, const BOOT_ENTRY *Entry) {
     if (DevicePath == NULL) return EFI_OUT_OF_RESOURCES;
     Status = uefi_call_wrapper(BS->LoadImage, 6, FALSE, ImageHandle, DevicePath, NULL, 0, &ChildImage);
     uefi_call_wrapper(BS->FreePool, 1, DevicePath);
-    if (EFI_ERROR(Status)) return Status;
+    if (EFI_ERROR(Status)) {
+        /* Some firmware implementations may return a partially-created
+         * image handle together with an error. Release it defensively.
+         */
+        if (ChildImage != NULL)
+            uefi_call_wrapper(BS->UnloadImage, 1, ChildImage);
+        return Status;
+    }
+    if (ChildImage == NULL) return EFI_LOAD_ERROR;
     LocalPrint(L"\r\nStarting %s...\r\n", Entry->Label);
     Status = uefi_call_wrapper(BS->StartImage, 3, ChildImage, &ExitDataSize, &ExitData);
     if (ExitData != NULL) {
