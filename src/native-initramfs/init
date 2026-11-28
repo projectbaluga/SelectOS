@@ -18,7 +18,11 @@ enter_recovery() {
 
 bb mkdir -p /proc /sys /run /dev/pts /tmp /mnt /sbin
 critical_mount_fail=0
-bb mount -t devtmpfs devtmpfs /dev 2>/dev/null || log "WARNING: devtmpfs mount failed; using initramfs device nodes."
+# DEVTMPFS_MOUNT may already have mounted /dev before PID 1 starts. Avoid
+# treating the expected EBUSY from a second mount as a device-node failure.
+if ! bb grep -q ' /dev devtmpfs ' /proc/mounts 2>/dev/null; then
+  bb mount -t devtmpfs devtmpfs /dev 2>/dev/null || log "WARNING: devtmpfs mount failed; using initramfs device nodes."
+fi
 bb mount -t proc proc /proc 2>/dev/null || {
   log "ERROR: procfs mount failed."
   critical_mount_fail=1
@@ -56,6 +60,30 @@ case " $cmdline " in
     ;;
 esac
 
+# USB mass-storage enumeration is asynchronous: PID 1 can run before the
+# SCSI disk appears in /sys/class/block. Re-scan mdev while waiting so both
+# devtmpfs and the fallback initramfs /dev nodes catch up before EFI scanning.
+has_physical_block_device() {
+  for node in /sys/class/block/*; do
+    [ -e "$node" ] || continue
+    name="$(bb basename "$node")"
+    case "$name" in loop*|ram*) continue ;; esac
+    return 0
+  done
+  return 1
+}
+
+device_wait=0
+device_wait_limit=15
+while [ "$device_wait" -lt "$device_wait_limit" ]; do
+  bb mdev -s 2>/dev/null || true
+  has_physical_block_device && break
+  bb sleep 1
+  device_wait=$((device_wait + 1))
+done
+# One final population pass after the sysfs device appears.
+bb mdev -s 2>/dev/null || log "WARNING: final mdev device population failed."
+
 log "Detected block devices:"
 found=0
 for node in /sys/class/block/*; do
@@ -66,7 +94,7 @@ for node in /sys/class/block/*; do
   printf '  - %s (%s sectors)\n' "$name" "${size:-unknown}"
   found=1
 done
-[ "$found" -eq 1 ] || log "No block devices detected yet."
+[ "$found" -eq 1 ] || log "No block devices detected after ${device_wait}s wait."
 
 if [ -x /sbin/selectos-efi-menu ]; then
   /sbin/selectos-efi-menu
