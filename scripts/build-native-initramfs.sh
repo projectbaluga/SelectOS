@@ -6,7 +6,7 @@ OUT="$ROOT/dist/native"
 WORK="$(mktemp -d)"
 SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}"
 trap 'rm -rf "$WORK"' EXIT
-for cmd in busybox cpio gzip sha256sum file find sort install grep mknod blkid ldd awk touch; do
+for cmd in busybox cpio gzip sha256sum file find sort install grep mknod blkid ldd awk touch head; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "ERROR: Missing build dependency: $cmd" >&2
     echo "Debian/Ubuntu: sudo apt-get install busybox-static cpio gzip coreutils file" >&2
