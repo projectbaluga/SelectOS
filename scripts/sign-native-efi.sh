@@ -18,7 +18,14 @@ command -v sbverify >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbveri
 }
 umask 077
 TEMP_FILES=()
-cleanup() { for path in "${TEMP_FILES[@]}"; do rm -f -- "$path"; done; }
+SIGNED_OUTPUTS=()
+SUCCESS=false
+cleanup() {
+  for path in "${TEMP_FILES[@]}"; do rm -f -- "$path"; done
+  if [[ "$SUCCESS" != "true" ]]; then
+    for path in "${SIGNED_OUTPUTS[@]}"; do rm -f -- "$path"; done
+  fi
+}
 trap cleanup EXIT
 for name in selectos.efi vmlinuz selectos-native.efi selectos-recovery.efi; do
   source="$OUT/$name"
@@ -29,6 +36,7 @@ for name in selectos.efi vmlinuz selectos-native.efi selectos-recovery.efi; do
   sbsign --key "$KEY" --cert "$CERT" --output "$temporary" "$source"
   sbverify --cert "$CERT" "$temporary"
   mv -- "$temporary" "$signed"
+  SIGNED_OUTPUTS+=("$signed")
 done
 cat > "$OUT/SECURE-BOOT-SIGNING-INFO.txt" <<INFO
 SELECTOS_EFI_APP_SIGNED=true
@@ -46,5 +54,6 @@ INFO
   cd "$OUT"
   sha256sum selectos.efi.signed vmlinuz.signed selectos-native.efi.signed selectos-recovery.efi.signed SECURE-BOOT-SIGNING-INFO.txt > SECURE-BOOT-SHA256SUMS
 )
+SUCCESS=true
 echo "Signed copies verified against the supplied certificate."
 echo "These signatures alone do not establish a complete Secure Boot trust chain."
