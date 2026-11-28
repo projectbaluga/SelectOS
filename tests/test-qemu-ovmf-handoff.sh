@@ -56,15 +56,16 @@ build_efi() {
 build_efi "$ROOT/src/uefi/boot-manager.c" "$WORK/selectos.efi" boot-manager
 build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64.efi" handoff-child
 
-# Use the known-good GRUB EFI binary extracted from the repository's
-# compatibility image as the firmware fallback. GRUB then chainloads the
+# Use the distribution-signed GRUB EFI binary staged for the Native image as
+# the firmware fallback. GRUB then chainloads the
 # freshly-built SelectOS manager, isolating the manager test from OVMF's
 # direct loading of a GNU-EFI PE/COFF binary.
-[[ -s "$ROOT/EFI/BOOT/grubx64.efi" ]] || {
-  echo "ERROR: Expected GRUB EFI bootstrap binary is missing." >&2
+BOOTSTRAP_GRUB="${SELECTOS_QEMU_GRUB:-$ROOT/dist/native/EFI/BOOT/grubx64.efi}"
+[[ -s "$BOOTSTRAP_GRUB" ]] || {
+  echo "ERROR: Expected distribution-signed Native GRUB EFI bootstrap binary is missing: $BOOTSTRAP_GRUB" >&2
   exit 1
 }
-cp "$ROOT/EFI/BOOT/grubx64.efi" "$WORK/BOOTX64.EFI"
+cp "$BOOTSTRAP_GRUB" "$WORK/BOOTX64.EFI"
 echo "SelectOS EFI PE/COFF headers:" >&2
 objdump -p "$WORK/selectos.efi" >&2
  echo "SelectOS EFI section table:" >&2
@@ -96,6 +97,7 @@ mmd -i "$FAT_IMAGE" ::/boot
 mmd -i "$FAT_IMAGE" ::/boot/grub
 mcopy -i "$FAT_IMAGE" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/BOOT/grub.cfg
+mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/ubuntu/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/selectos.efi" ::/EFI/SelectOS/selectos.efi
 mcopy -i "$FAT_IMAGE" "$WORK/grubx64.efi" ::/EFI/ubuntu/grubx64.efi

@@ -1,47 +1,47 @@
-# QEMU/OVMF UEFI handoff integration test
+# QEMU/OVMF Native boot validation
 
-The CI integration test boots the built SelectOS UEFI application under QEMU
-with OVMF firmware. A test-only EFI child is placed at the allowlisted Ubuntu
-GRUB path. The test injects the menu selection through QEMU's QMP/HMP keyboard
-path and verifies that the child wrote a marker file to the FAT volume.
+CI runs two separate UEFI tests.
 
-A passing test demonstrates, in this specific emulated environment, that OVMF
-can boot the SelectOS application, the menu accepts a keyboard selection, and
-the application's `LoadImage`/`StartImage` path can start an EFI child that
-returns control. It does not validate real operating-system boot, Secure Boot,
-physical hardware, all firmware implementations, or production readiness.
+## Full Native GPT/ESP boot
 
-The test compiles both EFI applications for the baseline x86-64 ISA (without
-SSE4.1/SSE4.2 or AVX dependencies). The boot manager constructs its file device
-path locally rather than relying on a distro-built GNU-EFI helper that may use
-newer SIMD instructions.
+`tests/test-qemu-native-image-boot.sh` boots the actual
+`dist/native/SelectOS-native-experimental.img` as a USB mass-storage disk
+under OVMF. The image contains a GPT EFI System Partition, distribution-
+signed shim/GRUB/MokManager, and the normal/recovery UKIs.
 
-The test uses a temporary whole-device FAT32 removable-media image and a
-known-good GRUB bootstrap extracted from the compatibility image. This isolates
-SelectOS manager loading from the firmware's direct PE/COFF loading path; it is
-not a test of GPT ESP discovery. The test does not modify host EFI variables or
-NVRAM. The production native image remains marked `PRODUCTION_READY=false`.
+The test:
+- Boots the default normal UKI and waits for the Native PID 1 serial marker.
+- Creates a disposable copy of the image, changes only its GRUB menu default
+  to the recovery UKI, and boots that copy.
+- Waits for the recovery marker and sends a command over the emulated serial
+  console to prove the interactive recovery shell executes input.
+- Stops each QEMU instance after its success condition and fails on timeout,
+  kernel panic, or early QEMU exit.
 
+This validates the full GPT/ESP image's boot mechanics in the tested OVMF
+configuration. It is not a Secure Boot policy test: the default CI OVMF
+configuration does not enroll the SelectOS signing certificate and does not
+prove a target PC trusts it.
 
-### Failure diagnostics
+Run after building the image:
 
-The QEMU harness compiles the boot manager with
-`SELECTOS_QEMU_TEST_DIAGNOSTICS`. This test-only build writes
-`selectos-debug.log` to the disposable ESP, recording that the manager started and how many UEFI Simple File System
-handles and supported loader entries it discovered. The test build also emits
-a console marker at the first line of efi_main, before GNU-EFI library
-initialization, to distinguish entrypoint execution from a failure during
-initialization. Diagnostic files are attempted on every discovered Simple File
-System volume rather than assuming the image's LoadedImage->DeviceHandle is
-the writable volume. The normal image build does not define this macro and
-does not write this diagnostic file. When the child marker is missing, the
-test prints the diagnostic log if the manager was able to create it.
+```sh
+bash tests/test-qemu-native-image-boot.sh
+```
 
+## UEFI OS-loader manager handoff
 
-### Current debugging observation
+`tests/test-qemu-ovmf-handoff.sh` isolates the experimental GNU-EFI manager.
+It boots a test EFI child from a FAT32 removable-media fixture and checks the
+child's filesystem marker. This test does not replace the full Native image
+boot test and does not prove that Windows or a Linux distribution boots.
 
-- Workflow run #74 confirmed that the manager reached its entrypoint, completed GNU-EFI initialization, and returned from filesystem scanning and post-scan diagnostics. The application then returned EFI status 14 (`EFI_NOT_FOUND`) without creating the child marker.
-- A follow-up attempt added variadic `LocalPrint` calls inside the scanner. Run #76 reached initialization but did not emit the post-scan marker, so those extra formatter calls were removed from the test-only scan path.
-- The current test-only scan diagnostics use direct UEFI `OutputString` markers to distinguish: `LocateHandleBuffer` failure, no Simple File System handles, handles found, protocol/open-volume failures, a matched allowlisted loader, and zero/nonzero entry count.
-- Runs #75 and #76 did not complete the child handoff. Runs #77 and #78 are validating the direct-marker instrumentation and the corrected diagnostic string escapes.
-- No successful `LoadImage`/`StartImage` handoff is claimed yet.
+Run with:
+
+```sh
+bash tests/test-qemu-ovmf-handoff.sh
+```
+
+QEMU/OVMF coverage is not a substitute for physical UEFI tests across
+firmware vendors, Secure Boot states, NVMe/SATA controllers and real OS
+loader layouts. See [PHYSICAL-UEFI-VALIDATION.md](PHYSICAL-UEFI-VALIDATION.md).

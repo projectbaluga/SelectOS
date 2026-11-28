@@ -1,24 +1,14 @@
 name: Build SelectOS images
 on:
+  push:
+    branches: [main]
   pull_request:
     paths:
-      - "scripts/build-image.sh"
-      - "scripts/build-native-initramfs.sh"
-      - "scripts/build-native-kernel.sh"
-      - "scripts/build-native-image.sh"
-      - "scripts/build-uefi-loader.sh"
-      - "scripts/sign-native-efi.sh"
+      - "scripts/**"
       - "src/native-initramfs/**"
       - "src/uefi/**"
       - "config/**"
-      - "tests/test-native-image-builder.sh"
-      - "tests/test-native-efi-menu.sh"
-      - "tests/test-native-recovery.sh"
-      - "tests/test-uefi-loader.sh"
-      - "tests/test-qemu-ovmf-handoff.sh"
-      - "tests/uefi-handoff-child.c"
-      - "tests/test-efi-discovery.py"
-      - "tests/test-boot-selector.py"
+      - "tests/**"
       - "docs/EXPERIMENTAL-NATIVE-IMAGE.md"
       - "docs/NATIVE-RUNTIME-STATUS.md"
       - "docs/QEMU-OVMF-UEFI-TEST.md"
@@ -36,7 +26,7 @@ permissions:
 
 jobs:
   build:
-    name: Build legacy and experimental Native images
+    name: Build and validate Native image, then legacy compatibility image
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
@@ -49,9 +39,121 @@ jobs:
             gcc g++ make binutils gnu-efi parted dosfstools util-linux \
             gzip cpio busybox-static coreutils file qemu-system-x86 ovmf mtools \
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
-            dwarves rsync curl xz-utils
+            dwarves rsync curl xz-utils shim-signed grub-efi-amd64-signed \
+            grub-efi-amd64-bin systemd-ukify systemd-boot-efi
 
-      - name: Extract legacy compatibility and EFI first-stage assets
+      - name: Prepare Native first-stage from signed distro packages
+        run: bash scripts/prepare-native-bootloader.sh
+
+      - name: Validate shell syntax and host regression tests
+        run: |
+          bash -n scripts/build-image.sh
+          bash -n scripts/build-native-initramfs.sh
+          bash -n scripts/build-native-kernel.sh
+          bash -n scripts/build-native-image.sh
+          bash -n scripts/build-uefi-loader.sh
+          bash -n scripts/prepare-native-bootloader.sh
+          bash -n scripts/build-native-uki.sh
+          bash -n scripts/sign-native-efi.sh
+          bash -n src/native-initramfs/init
+          bash -n src/native-initramfs/efi-menu
+          bash -n tests/test-native-image-builder.sh
+          bash -n tests/test-native-reproducibility.sh
+          bash -n tests/test-native-efi-menu.sh
+          bash -n tests/test-native-recovery.sh
+          bash -n tests/test-uefi-loader.sh
+          bash -n tests/test-qemu-ovmf-handoff.sh
+          bash -n tests/test-qemu-native-image-boot.sh
+          bash tests/test-native-recovery.sh
+          bash tests/test-native-image-builder.sh
+          bash tests/test-native-efi-menu.sh
+          bash tests/test-uefi-loader.sh
+          python3 tests/test-efi-discovery.py
+          python3 tests/test-boot-selector.py
+
+      - name: Build experimental x86_64 UEFI manager
+        run: |
+          bash scripts/build-uefi-loader.sh
+          test -s dist/native/selectos.efi
+          file dist/native/selectos.efi
+
+      - name: Build pinned Native Linux kernel
+        env:
+          SOURCE_DATE_EPOCH: "1767225600"
+          SELECTOS_KERNEL_JOBS: "2"
+        run: bash scripts/build-native-kernel.sh
+
+      - name: Build and compare two deterministic Native initramfs outputs
+        env:
+          SOURCE_DATE_EPOCH: "1767225600"
+        run: sudo --preserve-env=SOURCE_DATE_EPOCH bash tests/test-native-reproducibility.sh
+
+      - name: Build normal and recovery Unified Kernel Images
+        run: bash scripts/build-native-uki.sh
+
+      - name: Package experimental Native GPT/ESP image
+        env:
+          SELECTOS_BUILD_NATIVE_EXPERIMENTAL: "1"
+        run: sudo --preserve-env=SELECTOS_BUILD_NATIVE_EXPERIMENTAL bash scripts/build-native-image.sh
+
+      - name: Verify Native artifacts and checksum manifests
+        run: |
+          test -s dist/native/vmlinuz
+          test -s dist/native/kernel.config
+          test -s dist/native/KERNEL-BUILD-INFO.txt
+          test -s dist/native/select-native.img
+          test -s dist/native/selectos.efi
+          test -s dist/native/selectos-native.efi
+          test -s dist/native/selectos-recovery.efi
+          test -s dist/native/SelectOS-native-experimental.img
+          test -s dist/native/BOOTLOADER-BUILD-INFO.txt
+          test -s dist/native/UKI-BUILD-INFO.txt
+          (cd dist/native && sha256sum --check KERNEL-SHA256SUMS SHA256SUMS UKI-SHA256SUMS)
+          sha256sum --check dist/native/BOOTLOADER-SHA256SUMS
+          sha256sum --check dist/native/IMAGE-SHA256SUMS
+          grep -q '^PRODUCTION_READY=false$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^BOOT_ARCHITECTURE=distribution-signed-shim-grub-uki-or-uefi-loader-menu$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^RECOVERY_MODE=signed-recovery-uki-selectos.recovery=1$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^UEFI_APP_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^KERNEL_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^UKI_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
+          grep -q '^BOOTLOADER_SIGNED=true$' dist/native/IMAGE-BUILD-INFO.txt
+
+      - name: Upload experimental Native image artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SelectOS-native-experimental
+          path: |
+            dist/native/SelectOS-native-experimental.img
+            dist/native/selectos.efi
+            dist/native/selectos-native.efi
+            dist/native/selectos-recovery.efi
+            dist/native/UKI-BUILD-INFO.txt
+            dist/native/UKI-SHA256SUMS
+            dist/native/EFI/BOOT/BOOTX64.EFI
+            dist/native/EFI/BOOT/grubx64.efi
+            dist/native/EFI/BOOT/mmx64.efi
+            dist/native/BOOTLOADER-BUILD-INFO.txt
+            dist/native/BOOTLOADER-SHA256SUMS
+            dist/native/vmlinuz
+            dist/native/select-native.img
+            dist/native/kernel.config
+            dist/native/KERNEL-BUILD-INFO.txt
+            dist/native/KERNEL-SHA256SUMS
+            dist/native/BUILD-INFO.txt
+            dist/native/SHA256SUMS
+            dist/native/IMAGE-BUILD-INFO.txt
+            dist/native/IMAGE-SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Run full Native GPT/ESP normal and recovery QEMU tests
+        run: bash tests/test-qemu-native-image-boot.sh
+
+      - name: Run UEFI manager child-loader handoff test
+        run: bash tests/test-qemu-ovmf-handoff.sh
+
+      - name: Extract legacy compatibility assets
         shell: bash
         run: |
           set -Eeuo pipefail
@@ -89,96 +191,17 @@ jobs:
             [[ -s "$file" ]] || { echo "::error::Extraction failed: $file"; exit 1; }
           done
 
-      - name: Validate shell syntax and regression tests
-        run: |
-          bash -n scripts/build-image.sh
-          bash -n scripts/build-native-initramfs.sh
-          bash -n scripts/build-native-kernel.sh
-          bash -n scripts/build-native-image.sh
-          bash -n scripts/build-uefi-loader.sh
-          bash -n scripts/sign-native-efi.sh
-          bash -n src/native-initramfs/init
-          bash -n src/native-initramfs/efi-menu
-          bash -n tests/test-native-image-builder.sh
-          bash -n tests/test-native-efi-menu.sh
-          bash -n tests/test-native-recovery.sh
-          bash -n tests/test-uefi-loader.sh
-          bash -n tests/test-qemu-ovmf-handoff.sh
-          bash tests/test-native-recovery.sh
-          bash tests/test-native-image-builder.sh
-          bash tests/test-native-efi-menu.sh
-          bash tests/test-uefi-loader.sh
-          python3 tests/test-efi-discovery.py
-          python3 tests/test-boot-selector.py
-
-      - name: Build experimental x86_64 UEFI boot manager
-        run: |
-          bash scripts/build-uefi-loader.sh
-          test -s dist/native/selectos.efi
-          file dist/native/selectos.efi
-
-      - name: Build pinned Native Linux kernel
-        env:
-          SOURCE_DATE_EPOCH: "1767225600"
-          SELECTOS_KERNEL_JOBS: "2"
-        run: bash scripts/build-native-kernel.sh
-
-      - name: Build deterministic Native initramfs
-        env:
-          SOURCE_DATE_EPOCH: "1767225600"
-        run: sudo --preserve-env=SOURCE_DATE_EPOCH bash scripts/build-native-initramfs.sh
-
-      - name: Package experimental Native image
-        env:
-          SELECTOS_BUILD_NATIVE_EXPERIMENTAL: "1"
-        run: sudo --preserve-env=SELECTOS_BUILD_NATIVE_EXPERIMENTAL bash scripts/build-native-image.sh
-
-      - name: Verify Native artifacts and manifests
-        run: |
-          test -s dist/native/vmlinuz
-          test -s dist/native/kernel.config
-          test -s dist/native/KERNEL-BUILD-INFO.txt
-          sha256sum --check dist/native/KERNEL-SHA256SUMS
-          test -s dist/native/select-native.img
-          test -s dist/native/selectos.efi
-          test -s dist/native/SelectOS-native-experimental.img
-          grep -q '^PRODUCTION_READY=false$' dist/native/IMAGE-BUILD-INFO.txt
-          grep -q '^BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu$' dist/native/IMAGE-BUILD-INFO.txt
-          grep -q '^RECOVERY_MODE=selectos.recovery=1$' dist/native/IMAGE-BUILD-INFO.txt
-          grep -q '^UEFI_APP_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
-          grep -q '^KERNEL_SIGNED=false$' dist/native/IMAGE-BUILD-INFO.txt
-          sha256sum --check dist/native/IMAGE-SHA256SUMS
-
       - name: Build explicitly marked legacy compatibility image
         env:
           SELECTOS_ALLOW_LEGACY_GATE_RUNTIME: "1"
         run: sudo --preserve-env=SELECTOS_ALLOW_LEGACY_GATE_RUNTIME bash scripts/build-image.sh
 
-      - name: Verify legacy image and warning manifest
+      - name: Verify legacy compatibility image and warning manifest
         run: |
           test -s dist/SelectOS.img
           grep -q '^LOGIN_FREE=false$' dist/SELECTOS-BUILD-INFO.txt
           grep -q '^RUNTIME=legacy-gate-gbox$' dist/SELECTOS-BUILD-INFO.txt
           file dist/SelectOS.img
-
-      - name: Upload experimental Native image artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: SelectOS-native-experimental
-          path: |
-            dist/native/SelectOS-native-experimental.img
-            dist/native/selectos.efi
-            dist/native/vmlinuz
-            dist/native/select-native.img
-            dist/native/kernel.config
-            dist/native/KERNEL-BUILD-INFO.txt
-            dist/native/KERNEL-SHA256SUMS
-            dist/native/BUILD-INFO.txt
-            dist/native/SHA256SUMS
-            dist/native/IMAGE-BUILD-INFO.txt
-            dist/native/IMAGE-SHA256SUMS
-          if-no-files-found: error
-          retention-days: 7
 
       - name: Upload legacy compatibility image artifact
         uses: actions/upload-artifact@v4
@@ -189,32 +212,3 @@ jobs:
             dist/SELECTOS-BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 14
-
-      - name: Run QEMU/OVMF UEFI handoff integration test
-        run: bash tests/test-qemu-ovmf-handoff.sh
-
-  cleanup-finished-runs:
-    name: Clean up completed workflow runs
-    needs: build
-    if: ${{ always() && github.event_name != 'pull_request' }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: write
-    steps:
-      - name: Delete previous completed workflow runs
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          CURRENT_RUN_ID: ${{ github.run_id }}
-        shell: bash
-        run: |
-          set -Eeuo pipefail
-          echo "Finding completed workflow runs to clean up..."
-          gh api --paginate "repos/${GH_REPO}/actions/runs?per_page=100" \
-            --jq '.workflow_runs[] | select(.status == "completed") | .id' |
-          while IFS= read -r run_id; do
-            [[ -n "$run_id" ]] || continue
-            if [[ "$run_id" == "$CURRENT_RUN_ID" ]]; then continue; fi
-            echo "Deleting completed workflow run $run_id"
-            gh api --method DELETE "repos/${GH_REPO}/actions/runs/${run_id}"
-          done

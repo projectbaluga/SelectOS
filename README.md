@@ -10,9 +10,9 @@ Lightweight UEFI multi-boot selector transitioning from the bundled legacy Gate/
 
 | Component | Current state |
 |---|---|
-| UEFI / GRUB | Existing EFI binaries and GRUB configuration |
-| Kernel | Extracted from legacy source image |
-| Native initramfs | Experimental BusyBox PID 1 and read-only diagnostic scanner |
+| UEFI / GRUB | Distribution-signed shim, GRUB and MokManager packages are staged independently for the Native image |
+| Kernel | Pinned Linux 6.18.65 source archive and tracked x86_64 configuration |
+| Native initramfs | Experimental BusyBox PID 1, deterministic archive and local recovery shell |
 | UEFI selector | Experimental GNU-EFI app with fixed loader allowlist and LoadImage/StartImage handoff |
 | Authentication | Deferred; not a boot dependency |
 
@@ -30,9 +30,9 @@ Do not flash this compatibility artifact expecting the legacy Gbox login to be g
 
 ## Experimental native image
 
-The image workflow builds a separate `SelectOS-native-experimental` artifact. GRUB keeps the native Linux diagnostic runtime as its default entry and adds an explicit **SelectOS UEFI Boot Manager (experimental)** option. The UEFI app enumerates UEFI-readable filesystems, checks a fixed allowlist of common Windows/Linux loader paths, and launches the selected image using UEFI `LoadImage` and `StartImage`.
+The image workflow builds a separate `SelectOS-native-experimental` artifact. The Native image is assembled from independently built kernel/initramfs, distribution-signed shim/GRUB/MokManager packages, and two systemd Unified Kernel Images (UKIs). GRUB presents a normal Native UKI, a separate recovery UKI, an experimental UEFI OS-loader manager, and a direct-kernel diagnostic fallback. Each UKI embeds its kernel, initramfs, and fixed command line; signing the UKI covers those boot components together.
 
-The generated UEFI app is unsigned. Secure Boot may reject it unless signed by a key trusted by the machine. SelectOS does not disable Secure Boot or enroll keys. The artifact manifest remains `PRODUCTION_READY=false`; QEMU/OVMF and physical UEFI tests remain required. See [the experimental build guide](docs/EXPERIMENTAL-NATIVE-IMAGE.md).
+The default UKIs and SelectOS manager are unsigned. The optional signing helper signs both complete UKIs and the manager; the operator must enroll the signing certificate through the firmware's supported MOK/key process. SelectOS never disables Secure Boot or silently enrolls keys. The distro-signed first stage is recorded with package versions and checksums. The artifact manifest remains `PRODUCTION_READY=false`; QEMU/OVMF and physical UEFI tests remain required. See [the experimental build guide](docs/EXPERIMENTAL-NATIVE-IMAGE.md).
 
 ## Control Center
 
