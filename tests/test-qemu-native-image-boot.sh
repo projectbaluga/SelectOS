@@ -8,12 +8,15 @@ for cmd in qemu-system-x86_64 mcopy cp python3; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: missing Native QEMU test dependency: $cmd" >&2; exit 1; }
 done
 [[ -s "$IMAGE" ]] || { echo "ERROR: Native image not found: $IMAGE" >&2; exit 1; }
-# QEMU runs as the invoking (unprivileged) user. Check both file readability
-# and directory traversal now so permission regressions fail with a direct
-# diagnostic instead of an opaque QEMU "Could not open" error.
+# QEMU runs as the invoking (unprivileged) user. Check readability and
+# traversal of every parent directory before starting QEMU, so a root-owned
+# workspace component is reported directly rather than as a QEMU open error.
 [[ -r "$IMAGE" ]] || { echo "ERROR: Native image is not readable by the QEMU test user: $IMAGE" >&2; exit 1; }
 IMAGE_DIR="$(dirname "$IMAGE")"
-[[ -x "$IMAGE_DIR" ]] || { echo "ERROR: Native image directory is not traversable by the QEMU test user: $IMAGE_DIR" >&2; exit 1; }
+while [[ -n "$IMAGE_DIR" && "$IMAGE_DIR" != "." && "$IMAGE_DIR" != "/" ]]; do
+  [[ -x "$IMAGE_DIR" ]] || { echo "ERROR: Native image parent directory is not traversable by the QEMU test user: $IMAGE_DIR" >&2; exit 1; }
+  IMAGE_DIR="$(dirname "$IMAGE_DIR")"
+done
 OVMF_CODE="${SELECTOS_OVMF_CODE:-}"
 OVMF_VARS="${SELECTOS_OVMF_VARS:-}"
 if [[ -z "$OVMF_CODE" || -z "$OVMF_VARS" ]]; then
