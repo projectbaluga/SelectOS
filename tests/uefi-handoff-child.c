@@ -7,7 +7,11 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *FileSystem = NULL;
     EFI_FILE_HANDLE Root = NULL, Marker = NULL;
     EFI_STATUS Status;
-    CHAR16 Path[] = L"\\handoff.ok";
+    #ifdef SELECTOS_QEMU_TEST_FAILURE
+    CHAR16 Path[] = L"\\\\handoff-fail.ok";
+#else
+    CHAR16 Path[] = L"\\\\handoff.ok";
+#endif
     CHAR8 Payload[] = "SELECTOS_QEMU_OVMF_HANDOFF_OK\n";
     UINTN PayloadSize = sizeof(Payload) - 1;
 
@@ -29,5 +33,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         uefi_call_wrapper(Marker->Close, 1, Marker);
     }
     uefi_call_wrapper(Root->Close, 1, Root);
+#ifdef SELECTOS_QEMU_TEST_FAILURE
+    return EFI_ABORTED;
+#else
     return Status;
+#endif
 }
