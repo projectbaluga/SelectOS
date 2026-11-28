@@ -23,7 +23,7 @@ cleanup() {
 if [[ -z "${SELECTOS_KERNEL_WORK:-}" ]]; then mkdir -p "$WORK"; fi
 trap cleanup EXIT
 
-for cmd in curl sha256sum tar xz make gcc bc bison flex perl python3 rsync; do
+for cmd in curl sha256sum tar xz make gcc ld bc bison flex perl python3 rsync head date install cp; do
   command -v "$cmd" >/dev/null 2>&1 || {
     echo "ERROR: Missing kernel build dependency: $cmd" >&2
     echo "Debian/Ubuntu: build-essential bc bison flex libssl-dev libelf-dev libncurses-dev dwarves rsync curl xz-utils" >&2
@@ -59,7 +59,7 @@ make -C "$SOURCE" O="$BUILD" x86_64_defconfig
 "$SOURCE/scripts/kconfig/merge_config.sh" -m -O "$BUILD" "$BUILD/.config" "$ROOT/config/kernel-x86_64.fragment"
 make -C "$SOURCE" O="$BUILD" olddefconfig
 
-for option in CONFIG_EFI_STUB CONFIG_BLK_DEV_INITRD CONFIG_DEVTMPFS CONFIG_PROC_FS CONFIG_SYSFS CONFIG_TMPFS CONFIG_EFI_PARTITION CONFIG_VFAT_FS CONFIG_BLK_DEV_NVME CONFIG_SATA_AHCI; do
+for option in CONFIG_EFI_STUB CONFIG_BLK_DEV_INITRD CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT CONFIG_PROC_FS CONFIG_SYSFS CONFIG_TMPFS CONFIG_EFI_PARTITION CONFIG_VFAT_FS CONFIG_BLK_DEV_NVME CONFIG_SATA_AHCI CONFIG_FB_EFI CONFIG_USB_XHCI_HCD CONFIG_USB_HID; do
   grep -qx "$option=y" "$BUILD/.config" || {
     echo "ERROR: Required kernel option is not enabled: $option" >&2
     exit 1
@@ -71,6 +71,9 @@ KERNEL="$BUILD/arch/x86/boot/bzImage"
 [[ -s "$KERNEL" ]] || { echo "ERROR: Kernel build produced no bzImage." >&2; exit 1; }
 install -m 0644 "$KERNEL" "$OUT/vmlinuz"
 cp "$BUILD/.config" "$OUT/kernel.config"
+GCC_VERSION="$(gcc -dumpfullversion -dumpversion)"
+MAKE_VERSION="$(make --version | head -n 1)"
+LD_VERSION="$(ld --version | head -n 1)"
 cat > "$OUT/KERNEL-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 KERNEL_SOURCE=Linux
@@ -83,6 +86,9 @@ KBUILD_BUILD_USER=selectos
 KBUILD_BUILD_HOST=reproducible
 KBUILD_BUILD_VERSION=1
 KERNEL_IMAGE=vmlinuz
+GCC_VERSION=$GCC_VERSION
+MAKE_VERSION=$MAKE_VERSION
+LD_VERSION=$LD_VERSION
 INFO
 (
   cd "$OUT"
