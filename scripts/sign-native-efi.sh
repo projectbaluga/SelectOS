@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${SELECTOS_NATIVE_OUT:-$ROOT/dist/native}"
+KEY="${SELECTOS_SECURE_BOOT_KEY:-}"
+CERT="${SELECTOS_SECURE_BOOT_CERT:-}"
+[[ -n "$KEY" && -n "$CERT" ]] || {
+  echo "ERROR: Set SELECTOS_SECURE_BOOT_KEY and SELECTOS_SECURE_BOOT_CERT. Never commit private keys." >&2
+  exit 1
+}
+[[ -r "$KEY" && -r "$CERT" ]] || { echo "ERROR: Signing key or certificate is not readable." >&2; exit 1; }
+command -v sbsign >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbsign)." >&2; exit 1; }
+command -v sbverify >/dev/null 2>&1 || { echo "ERROR: Install sbsigntool (sbverify)." >&2; exit 1; }
+[[ -s "$OUT/selectos.efi" && -s "$OUT/vmlinuz" ]] || {
+  echo "ERROR: Build selectos.efi and vmlinuz before signing." >&2
+  exit 1
+}
+umask 077
+for name in selectos.efi vmlinuz; do
+  source="$OUT/$name"
+  temporary="$OUT/$name.signed.tmp"
+  signed="$OUT/$name.signed"
+  [[ ! -e "$signed" ]] || { echo "ERROR: Refusing to overwrite $signed" >&2; exit 1; }
+  sbsign --key "$KEY" --cert "$CERT" --output "$temporary" "$source"
+  sbverify --cert "$CERT" "$temporary"
+  mv -- "$temporary" "$signed"
+done
+cat > "$OUT/SECURE-BOOT-SIGNING-INFO.txt" <<INFO
+SELECTOS_EFI_APP_SIGNED=true
+SELECTOS_KERNEL_SIGNED=true
+SIGNING_METHOD=sbsign
+CERTIFICATE_FILE=$(basename "$CERT")
+PRIVATE_KEY_STORED_IN_REPOSITORY=false
+TRUST_ENROLLMENT_VERIFIED=false
+FIRMWARE_SECURE_BOOT_BOOT_VERIFIED=false
+WARNING=The platform trust chain, shim/GRUB signatures, certificate enrollment, and physical firmware boot still require independent verification.
+INFO
+(
+  cd "$OUT"
+  sha256sum selectos.efi.signed vmlinuz.signed SECURE-BOOT-SIGNING-INFO.txt > SECURE-BOOT-SHA256SUMS
+)
+echo "Signed copies verified against the supplied certificate."
+echo "These signatures alone do not establish a complete Secure Boot trust chain."
