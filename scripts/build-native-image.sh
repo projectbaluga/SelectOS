@@ -16,7 +16,7 @@ if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
   required+=("${DIST}/vmlinuz.signed" "${DIST}/selectos.efi.signed" "${DIST}/selectos-native.efi.signed" "${DIST}/selectos-recovery.efi.signed")
 fi
 for f in "${required[@]}"; do [[ -s "$f" ]] || { echo "ERROR: Required input missing or empty: $f" >&2; exit 1; }; done
-for cmd in dd parted losetup mkfs.vfat mount umount sync file install sleep mv rm cp mkdir rmdir touch chmod sha256sum; do
+for cmd in dd parted losetup mkfs.vfat mount umount sync file install sleep mv rm cp mkdir rmdir touch chmod chown stat sha256sum; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: Missing build dependency: $cmd" >&2; exit 1; }
 done
 [[ "$SIZE_MB" =~ ^[0-9]+$ ]] && (( SIZE_MB >= 128 )) || { echo "ERROR: SELECTOS_NATIVE_IMAGE_SIZE_MB must be an integer >= 128." >&2; exit 1; }
@@ -87,11 +87,13 @@ umount "$MNT"; rmdir "$MNT"; MNT=""
 losetup -d "$LOOP"; LOOP=""
 trap - EXIT
 mv -- "$TMP_OUT" "$OUT"
-# The image is created by the privileged packager but is consumed by the
-# unprivileged QEMU test and artifact uploader in CI. Publish it read-only,
-# and make the generated output directories traversable by that same user.
-chmod 0644 "$OUT"
+# This script runs under sudo in CI. Hand the generated tree back to the
+# owner of the checked-out workspace, not merely chmod the image: QEMU must
+# be able to traverse every parent directory and read every file it opens.
+WORKSPACE_OWNER="$(stat -c '%u:%g' "$ROOT")"
+chown -R "$WORKSPACE_OWNER" "$ROOT/dist"
 chmod 0755 "$ROOT/dist" "$DIST"
+chmod 0644 "$OUT"
 [[ -s "$OUT" ]] || { echo "ERROR: Native image was not created." >&2; exit 1; }
 cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
