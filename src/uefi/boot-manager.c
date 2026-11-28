@@ -413,8 +413,8 @@ static VOID ScanFilesystems(EFI_HANDLE ImageHandle) {
             if (LoadedImage != NULL && Handles[i] == LoadedImage->DeviceHandle) continue;
             ScanVolume(Handles[i]);
         }
-        uefi_call_wrapper(BS->FreePool, 1, Handles);
     }
+    if (Handles != NULL) uefi_call_wrapper(BS->FreePool, 1, Handles);
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
     if (EntryCount == 0) {
         CHAR16 Marker[] = L"SELECTOS_SCAN_ZERO_ENTRIES\r\n";
@@ -472,6 +472,7 @@ static EFI_DEVICE_PATH_PROTOCOL *BuildFileDevicePath(EFI_HANDLE Device, const CH
     EFI_DEVICE_PATH_PROTOCOL *Base = NULL, *Node, *Result;
     EFI_STATUS Status;
     UINTN BaseSize = 0, NodeLength, PathChars = 0, FileNodeSize, BasePrefix, TotalSize, i;
+    if (Device == NULL || Path == NULL) return NULL;
     Status = uefi_call_wrapper(BS->HandleProtocol, 3, Device, &DevicePathProtocol, (VOID **)&Base);
     if (EFI_ERROR(Status) || Base == NULL) return NULL;
 
@@ -484,8 +485,8 @@ static EFI_DEVICE_PATH_PROTOCOL *BuildFileDevicePath(EFI_HANDLE Device, const CH
             BaseSize += NodeLength;
             break;
         }
+        if (BaseSize > 65536 - NodeLength) return NULL;
         BaseSize += NodeLength;
-        if (BaseSize > 65536) return NULL;
         Node = (EFI_DEVICE_PATH_PROTOCOL *)((UINT8 *)Node + NodeLength);
     }
 
@@ -535,7 +536,7 @@ static EFI_STATUS LaunchEntry(EFI_HANDLE ImageHandle, const BOOT_ENTRY *Entry) {
         LocalPrint(L"Loader returned: %s\r\n", ExitData);
         uefi_call_wrapper(BS->FreePool, 1, ExitData);
     }
-    uefi_call_wrapper(BS->UnloadImage, 1, ChildImage);
+    if (ChildImage != NULL) uefi_call_wrapper(BS->UnloadImage, 1, ChildImage);
     return Status;
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
