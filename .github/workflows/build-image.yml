@@ -112,6 +112,7 @@ jobs:
           bash -n tests/test-native-recovery.sh
           bash -n tests/test-uefi-loader.sh
           bash -n tests/test-qemu-ovmf-handoff.sh
+          bash -n tests/test-qemu-native-image-boot.sh
           bash tests/test-native-recovery.sh
           bash tests/test-native-image-builder.sh
           bash tests/test-native-efi-menu.sh
@@ -123,6 +124,9 @@ jobs:
         run: |
           bash scripts/build-uefi-loader.sh
           test -s dist/native/selectos.efi
+          test -s dist/native/selectos-native.efi
+          test -s dist/native/selectos-recovery.efi
+          sha256sum --check dist/native/UKI-SHA256SUMS
           file dist/native/selectos.efi
 
       - name: Build pinned Native Linux kernel
