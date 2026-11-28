@@ -105,7 +105,7 @@ def run_case(image, label, marker, shell_probe=False):
         if b"[SelectOS] Native PID 1 started." not in output:
             raise RuntimeError(f"{label}: PID 1 startup marker was not observed")
         if label == "native-normal" and not menu_quit_sent:
-            raise RuntimeError("normal UKI did not discover an allowlisted EFI loader or display its menu")
+            raise RuntimeError("normal UKI did not discover an allowlisted EFI loader or display its menu; captured serial output:\\n" + output.decode(errors="replace"))
         if label == "native-normal" and b"Recovery console requested" in output:
             raise RuntimeError("normal UKI unexpectedly entered the recovery path")
         if shell_probe:
