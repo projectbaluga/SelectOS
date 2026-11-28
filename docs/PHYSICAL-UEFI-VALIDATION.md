@@ -21,9 +21,9 @@ verified recovery route and its test results are recorded.
 | Class | Required coverage | Pass evidence |
 |---|---|---|
 | UEFI firmware | At least two vendors and both current and older firmware revisions | EFI application starts, keyboard input works, no firmware hang |
-| Storage | SATA AHCI, NVMe, USB mass storage | Kernel sees device and GPT ESP; read-only scan mounts/unmounts ESP |
+| Storage | SATA AHCI, NVMe, USB mass storage | Kernel sees device and GPT ESP; EFI discovery remains read-only |
 | Filesystems | FAT32 ESP, ext4 root/data where used | No writes during discovery; unsupported filesystems fail clearly |
-| Boot handoff | One supported Windows loader and one supported Linux loader | Child loader starts and expected OS reaches its own boot stage |
+| Native UKI | Normal and recovery UKIs on each supported firmware class | Firmware/shim/GRUB launches the expected UKI; PID 1 and recovery shell work |\n| Secure Boot | Enrolled test certificate and Secure Boot enabled | Firmware → shim → GRUB → signed UKI chain validates; no bypass or silent enrollment |\n| Boot handoff | One supported Windows loader and one supported Linux loader | Child loader starts and expected OS reaches its own boot stage |
 | Recovery | Missing/corrupt kernel, missing initramfs, no ESP, unreadable loader | Clear diagnostic and usable recovery console; original boot entry remains |
 | Input/display | USB keyboard, built-in keyboard where applicable, basic console/GOP | Menu is visible and input is responsive |
 | Power/failure | Child loader returns or fails; removable media removed | Menu/recovery returns without leaked handles or reboot loop |
@@ -38,6 +38,7 @@ QEMU.
 
 ## Release gate
 
-No production claim until all supported hardware classes pass, recovery has
-been demonstrated, and the signed boot chain is verified with Secure Boot
-enabled on machines whose firmware trusts the selected certificate.
+No production claim until all supported hardware classes pass, normal and
+recovery UKIs have been demonstrated, and the complete signed boot chain is
+verified with Secure Boot enabled on machines whose firmware trusts the
+selected certificate.
