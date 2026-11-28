@@ -16,6 +16,7 @@ on:
       - "src/uefi/**"
       - "config/**"
       - "tests/test-native-image-builder.sh"
+      - "tests/test-native-reproducibility.sh"
       - "tests/test-native-efi-menu.sh"
       - "tests/test-native-recovery.sh"
       - "tests/test-uefi-loader.sh"
@@ -110,6 +111,7 @@ jobs:
           bash -n src/native-initramfs/init
           bash -n src/native-initramfs/efi-menu
           bash -n tests/test-native-image-builder.sh
+          bash -n tests/test-native-reproducibility.sh
           bash -n tests/test-native-efi-menu.sh
           bash -n tests/test-native-recovery.sh
           bash -n tests/test-uefi-loader.sh
@@ -137,10 +139,10 @@ jobs:
           SELECTOS_KERNEL_JOBS: "2"
         run: bash scripts/build-native-kernel.sh
 
-      - name: Build deterministic Native initramfs
+      - name: Build and compare two deterministic Native initramfs outputs
         env:
           SOURCE_DATE_EPOCH: "1767225600"
-        run: sudo --preserve-env=SOURCE_DATE_EPOCH bash scripts/build-native-initramfs.sh
+        run: sudo --preserve-env=SOURCE_DATE_EPOCH bash tests/test-native-reproducibility.sh
 
       - name: Build normal and recovery Unified Kernel Images
         run: bash scripts/build-native-uki.sh
