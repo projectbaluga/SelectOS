@@ -22,20 +22,19 @@ cp --reflink=auto "$IMAGE" "$WORK/recovery.img"
 cat > "$WORK/recovery-grub.cfg" <<'GRUB'
 set timeout=0
 set default=1
-menuentry "SelectOS Native runtime" {
-    linux /boot/vmlinuz quiet loglevel=3 console=tty0 console=ttyS0,115200n8 rdinit=/init
-    initrd /boot/select.img
+menuentry "SelectOS Native runtime (UKI)" {
+    chainloader /EFI/SelectOS/selectos-native.efi
+    boot
 }
-menuentry "SelectOS Native recovery console" {
-    linux /boot/vmlinuz loglevel=7 console=tty0 console=ttyS0,115200n8 rdinit=/init selectos.recovery=1
-    initrd /boot/select.img
+menuentry "SelectOS Native recovery console (UKI)" {
+    chainloader /EFI/SelectOS/selectos-recovery.efi
+    boot
 }
 menuentry "SelectOS UEFI OS loader menu (experimental)" {
     chainloader /EFI/SelectOS/selectos.efi
     boot
 }
-GRUB
-# The ESP starts at 1 MiB in the image builder. Patch only the disposable
+GRUB# The ESP starts at 1 MiB in the image builder. Patch only the disposable
 # recovery-test copy so the test selects recovery without timing-dependent
 # key injection or changing the artifact being tested.
 mcopy -o -i "$WORK/recovery.img@@1048576" "$WORK/recovery-grub.cfg" ::/boot/grub/grub.cfg
