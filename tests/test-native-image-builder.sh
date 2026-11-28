@@ -18,5 +18,12 @@ if grep -Fq 'rm -rf "$DIST"' "$ROOT/scripts/build-image.sh"; then
 fi
 grep -Fq 'Refusing to overwrite existing image' "$ROOT/scripts/build-image.sh"
 grep -Fq 'Refusing to overwrite existing image' "$ROOT/scripts/build-native-image.sh"
+grep -Fq '${DIST}/EFI/BOOT/BOOTX64.EFI' "$ROOT/scripts/build-native-image.sh"
+if grep -Fq '${ROOT}/EFI/BOOT/BOOTX64.EFI' "$ROOT/scripts/build-native-image.sh"; then
+  echo "ERROR: Native image builder still consumes legacy first-stage EFI binaries" >&2
+  exit 1
+fi
+grep -Fq 'selectos-native.efi' "$ROOT/config/grub-native.cfg"
+grep -Fq 'selectos-recovery.efi' "$ROOT/config/grub-native.cfg"
 
 echo "Native image builder safety checks passed."
