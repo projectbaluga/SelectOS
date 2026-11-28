@@ -42,11 +42,12 @@ for attempt in {1..10}; do [[ -b "$PART" ]] && break; sleep 1; done
 mkfs.vfat -F 32 -n SELECTOS "$PART"
 MNT="$(mktemp -d)"
 mount "$PART" "$MNT"
-mkdir -p "$MNT/EFI/BOOT" "$MNT/EFI/SelectOS" "$MNT/boot/grub" "$MNT/icons"
+mkdir -p "$MNT/EFI/BOOT" "$MNT/EFI/SelectOS" "$MNT/EFI/ubuntu" "$MNT/boot/grub" "$MNT/icons"
 install -m 0644 "${DIST}/EFI/BOOT/BOOTX64.EFI" "$MNT/EFI/BOOT/BOOTX64.EFI"
 install -m 0644 "${DIST}/EFI/BOOT/grubx64.efi" "$MNT/EFI/BOOT/grubx64.efi"
 install -m 0644 "${DIST}/EFI/BOOT/mmx64.efi" "$MNT/EFI/BOOT/mmx64.efi"
 install -m 0644 "${ROOT}/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
+install -m 0644 "${ROOT}/EFI/BOOT/grub.cfg" "$MNT/EFI/ubuntu/grub.cfg"
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
   install -m 0644 "${DIST}/selectos.efi.signed" "$MNT/EFI/SelectOS/selectos.efi"
   install -m 0644 "${DIST}/selectos-native.efi.signed" "$MNT/EFI/SelectOS/selectos-native.efi"
