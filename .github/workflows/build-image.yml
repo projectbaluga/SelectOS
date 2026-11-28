@@ -111,9 +111,6 @@ jobs:
           python3 tests/test-efi-discovery.py
           python3 tests/test-boot-selector.py
 
-      - name: Run QEMU/OVMF UEFI handoff integration test
-        run: bash tests/test-qemu-ovmf-handoff.sh
-
       - name: Build experimental x86_64 UEFI boot manager
         run: |
           bash scripts/build-uefi-loader.sh
@@ -192,6 +189,9 @@ jobs:
             dist/SELECTOS-BUILD-INFO.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Run QEMU/OVMF UEFI handoff integration test
+        run: bash tests/test-qemu-ovmf-handoff.sh
 
   cleanup-finished-runs:
     name: Clean up completed workflow runs
