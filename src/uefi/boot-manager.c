@@ -269,12 +269,19 @@ static EFI_FILE_HANDLE OpenPathFromRoot(EFI_FILE_HANDLE Root, UINTN LoaderIndex)
     EFI_FILE_HANDLE Current = Root;
     BOOLEAN OwnsCurrent = FALSE;
     CHAR16 Path[128];
-    UINTN Length = 0, Start = 0, i;
+    UINTN Length = 0, Start = 0, ComponentIndex = 0;
     EFI_STATUS Status;
 
     if (Root == NULL || !BuildLoaderPath(LoaderIndex, Path,
-                                         sizeof(Path) / sizeof(Path[0])))
+                                         sizeof(Path) / sizeof(Path[0]))) {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+        if (LoaderIndex == 2) {
+            CHAR16 Marker[] = L"SELECTOS_PATH_BUILD_FAILED\r\n";
+            uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+        }
+#endif
         return NULL;
+    }
 
     /* Open one path component relative to the directory opened so far.
      * Root belongs to the caller and is never closed here. Every child handle
@@ -296,18 +303,39 @@ static EFI_FILE_HANDLE OpenPathFromRoot(EFI_FILE_HANDLE Root, UINTN LoaderIndex)
         }
         Saved = Path[End];
         Path[End] = 0;
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+        if (LoaderIndex == 2) {
+            if (ComponentIndex == 0) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_EFI\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+            else if (ComponentIndex == 1) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_UBUNTU\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+            else if (ComponentIndex == 2) { CHAR16 M[] = L"SELECTOS_OPEN_COMPONENT_GRUB\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, M); }
+        }
+#endif
         Status = uefi_call_wrapper(Current->Open, 5, Current, &Next,
                                    &Path[Start], (UINT64)EFI_FILE_MODE_READ,
                                    (UINT64)0);
         Path[End] = Saved;
         if (EFI_ERROR(Status) || Next == NULL) {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+            if (LoaderIndex == 2) {
+                CHAR16 Marker[] = L"SELECTOS_OPEN_COMPONENT_FAILED\r\n";
+                uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+                LocalPrint(L"UEFI component open status: %r\r\n", Status);
+            }
+#endif
             if (Next != NULL) uefi_call_wrapper(Next->Close, 1, Next);
             if (OwnsCurrent) uefi_call_wrapper(Current->Close, 1, Current);
             return NULL;
         }
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+        if (LoaderIndex == 2) {
+            CHAR16 Marker[] = L"SELECTOS_OPEN_COMPONENT_OK\r\n";
+            uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker);
+        }
+#endif
         if (OwnsCurrent) uefi_call_wrapper(Current->Close, 1, Current);
         Current = Next;
         OwnsCurrent = TRUE;
+        ++ComponentIndex;
         Start = End + 1;
     }
     return OwnsCurrent ? Current : NULL;
