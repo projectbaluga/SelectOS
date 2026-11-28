@@ -65,6 +65,7 @@ def run_case(image, label, marker, shell_probe=False):
     output = bytearray()
     connected = False
     deadline = time.time() + 90
+    menu_quit_sent = False
     try:
         while time.time() < deadline:
             if proc.poll() is not None:
@@ -83,6 +84,9 @@ def run_case(image, label, marker, shell_probe=False):
                 pass
             except BlockingIOError:
                 pass
+            if label == "native-normal" and not menu_quit_sent and b"Piliin ang entry number:" in output:
+                serial.sendall(b"q\n")
+                menu_quit_sent = True
             if marker.encode() in output:
                 break
             if b"Kernel panic" in output or b"VFS: Unable to mount root" in output:
