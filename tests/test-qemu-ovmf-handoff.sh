@@ -103,10 +103,10 @@ mdir -i "$FAT_IMAGE" ::/EFI/BOOT
 mdir -i "$FAT_IMAGE" ::/EFI/SelectOS
 mdir -i "$FAT_IMAGE" ::/EFI/ubuntu
 
-python3 - "$WORK/uefi-test.img" "$OVMF_CODE" "$WORK/OVMF_VARS.fd" "$WORK/serial.log" <<'PY'
-import json, os, socket, subprocess, sys, tempfile, time
-image, firmware, variables, serial_log = sys.argv[1:5]
-qmp_path = os.path.join(tempfile.gettempdir(), f"selectos-qmp-{os.getpid()}.sock")
+python3 - "$WORK/uefi-test.img" "$OVMF_CODE" "$WORK/OVMF_VARS.fd" "$WORK/serial.log" "$WORK" <<'PY'
+import json, os, socket, subprocess, sys, time
+image, firmware, variables, serial_log, work = sys.argv[1:6]
+qmp_path = os.path.join(work, "qmp.sock")
 cmd = [
     "qemu-system-x86_64", "-machine", "pc,accel=tcg", "-m", "512",
     "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
@@ -152,17 +152,51 @@ try:
             if "error" in response:
                 raise RuntimeError(f"QMP {command} failed: {response['error']}")
     qmp("qmp_capabilities")
-    # Allow OVMF to enumerate the GPT disk and launch the fallback EFI application.
-    time.sleep(12)
-    try:
-        qmp("human-monitor-command", {"command-line": "sendkey 1"})
-        time.sleep(0.3)
-        qmp("human-monitor-command", {"command-line": "sendkey ret"})
-    except (BrokenPipeError, ConnectionResetError, TimeoutError):
-        # The FAT marker is the authoritative assertion that the selected child ran.
-        pass
-    # The child app writes a marker to the same FAT volume before returning.
-    time.sleep(5)
+    # Wait for the manager's scan result instead of guessing when firmware
+    # startup and the menu will finish. A zero-entry result is an immediate,
+    # useful failure rather than a blind keypress into GRUB's fallback shell.
+    deadline = time.time() + 60
+    scan_result = None
+    while time.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError("QEMU exited before the SelectOS scan completed")
+        try:
+            with open(serial_log, "r", errors="replace") as log:
+                output = log.read()
+        except FileNotFoundError:
+            output = ""
+        if "SELECTOS_SCAN_ENTRIES_FOUND" in output:
+            scan_result = "found"
+            break
+        if "SELECTOS_SCAN_ZERO_ENTRIES" in output:
+            scan_result = "empty"
+            break
+        time.sleep(0.2)
+    if scan_result is None:
+        raise RuntimeError("Timed out waiting for SelectOS filesystem scan diagnostics")
+    if scan_result == "empty":
+        raise RuntimeError("SelectOS started but discovered zero allowlisted EFI loaders")
+    qmp("human-monitor-command", {"command-line": "sendkey 1"})
+    time.sleep(0.3)
+    qmp("human-monitor-command", {"command-line": "sendkey ret"})
+
+    # Poll the FAT marker itself: this is the authoritative proof that the
+    # child EFI application executed, not merely that QMP accepted key input.
+    deadline = time.time() + 30
+    while time.time() < deadline:
+        result = subprocess.run(
+            ["mtype", "-i", image, "::/handoff.ok"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+        )
+        if result.returncode == 0:
+            if result.stdout.strip() != b"SELECTOS_QEMU_OVMF_HANDOFF_OK":
+                raise RuntimeError("Child EFI application wrote an unexpected marker")
+            break
+        if proc.poll() is not None:
+            raise RuntimeError("QEMU exited before the child EFI handoff marker appeared")
+        time.sleep(0.25)
+    else:
+        raise RuntimeError("Timed out waiting for child EFI handoff marker")
 finally:
     try:
         sock.close()
