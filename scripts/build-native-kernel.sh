@@ -52,6 +52,7 @@ export KBUILD_BUILD_HOST=reproducible
 export KBUILD_BUILD_VERSION=1
 export KBUILD_BUILD_TIMESTAMP="$(date -u -d "@$SOURCE_DATE_EPOCH" '+%a %b %e %H:%M:%S UTC %Y')"
 export SOURCE_DATE_EPOCH
+export KCONFIG_NOTIMESTAMP=1
 export LOCALVERSION="-selectos"
 export KBUILD_BUILD_SUFFIX=""
 
@@ -74,6 +75,9 @@ cp "$BUILD/.config" "$OUT/kernel.config"
 GCC_VERSION="$(gcc -dumpfullversion -dumpversion)"
 MAKE_VERSION="$(make --version | head -n 1)"
 LD_VERSION="$(ld --version | head -n 1)"
+HOST_OS_RELEASE="$(. /etc/os-release; printf \"%s %s\" \"$ID\" \"$VERSION_ID\")"
+GCC_PACKAGE_VERSION="$(dpkg-query -W -f='${Version}' gcc 2>/dev/null || true)"
+BINUTILS_PACKAGE_VERSION="$(dpkg-query -W -f='${Version}' binutils 2>/dev/null || true)"
 cat > "$OUT/KERNEL-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 KERNEL_SOURCE=Linux
@@ -85,6 +89,10 @@ SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH
 KBUILD_BUILD_USER=selectos
 KBUILD_BUILD_HOST=reproducible
 KBUILD_BUILD_VERSION=1
+KCONFIG_NOTIMESTAMP=1
+HOST_OS_RELEASE=$HOST_OS_RELEASE
+GCC_PACKAGE_VERSION=$GCC_PACKAGE_VERSION
+BINUTILS_PACKAGE_VERSION=$BINUTILS_PACKAGE_VERSION
 KERNEL_IMAGE=vmlinuz
 GCC_VERSION=$GCC_VERSION
 MAKE_VERSION=$MAKE_VERSION
