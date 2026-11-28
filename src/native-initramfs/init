@@ -17,9 +17,16 @@ enter_recovery() {
 }
 
 bb mkdir -p /proc /sys /run /dev/pts /tmp /mnt /sbin
+critical_mount_fail=0
 bb mount -t devtmpfs devtmpfs /dev 2>/dev/null || log "WARNING: devtmpfs mount failed; using initramfs device nodes."
-bb mount -t proc proc /proc 2>/dev/null || log "WARNING: procfs mount failed."
-bb mount -t sysfs sysfs /sys 2>/dev/null || log "WARNING: sysfs mount failed."
+bb mount -t proc proc /proc 2>/dev/null || {
+  log "ERROR: procfs mount failed."
+  critical_mount_fail=1
+}
+bb mount -t sysfs sysfs /sys 2>/dev/null || {
+  log "ERROR: sysfs mount failed."
+  critical_mount_fail=1
+}
 bb mount -t devpts devpts /dev/pts 2>/dev/null || log "WARNING: devpts mount failed."
 bb mount -t tmpfs -o mode=0755,nosuid,nodev tmpfs /run 2>/dev/null || log "WARNING: /run tmpfs mount failed."
 bb mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp 2>/dev/null || log "WARNING: /tmp tmpfs mount failed."
@@ -37,6 +44,10 @@ BANNER
 log "Native PID 1 started."
 log "No username/password login is configured."
 log "No LAN, internet, PostgreSQL, or auth server is required."
+
+if [ "$critical_mount_fail" -ne 0 ]; then
+  enter_recovery "Critical pseudo-filesystem mount failure."
+fi
 
 cmdline="$(bb cat /proc/cmdline 2>/dev/null)"
 case " $cmdline " in
