@@ -34,7 +34,8 @@ menuentry "SelectOS UEFI OS loader menu (experimental)" {
     chainloader /EFI/SelectOS/selectos.efi
     boot
 }
-GRUB# The ESP starts at 1 MiB in the image builder. Patch only the disposable
+GRUB
+# The ESP starts at 1 MiB in the image builder. Patch only the disposable
 # recovery-test copy so the test selects recovery without timing-dependent
 # key injection or changing the artifact being tested.
 mcopy -o -i "$WORK/recovery.img@@1048576" "$WORK/recovery-grub.cfg" ::/boot/grub/grub.cfg
