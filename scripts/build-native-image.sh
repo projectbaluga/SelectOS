@@ -88,8 +88,10 @@ losetup -d "$LOOP"; LOOP=""
 trap - EXIT
 mv -- "$TMP_OUT" "$OUT"
 # The image is created by the privileged packager but is consumed by the
-# unprivileged QEMU test and artifact uploader in CI. Publish it read-only.
+# unprivileged QEMU test and artifact uploader in CI. Publish it read-only,
+# and make the generated output directories traversable by that same user.
 chmod 0644 "$OUT"
+chmod 0755 "$ROOT/dist" "$DIST"
 [[ -s "$OUT" ]] || { echo "ERROR: Native image was not created." >&2; exit 1; }
 cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
