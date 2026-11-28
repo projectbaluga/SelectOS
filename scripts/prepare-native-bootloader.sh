@@ -14,7 +14,7 @@ for package in "${packages[@]}"; do
 done
 find_first() {
   local pattern="$1" found
-  found="$(find /usr/lib /usr/share -type f -name "$pattern" -print -quit 2>/dev/null || true)"
+  found="$(find /usr/lib /usr/share -name "$pattern" -print -quit 2>/dev/null || true)"
   [[ -n "$found" && -s "$found" ]] || { echo "ERROR: cannot locate packaged bootloader file: $pattern" >&2; exit 1; }
   printf '%s\n' "$found"
 }
