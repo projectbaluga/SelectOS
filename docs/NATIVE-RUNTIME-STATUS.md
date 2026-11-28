@@ -2,97 +2,89 @@
 
 ## Current experimental scope
 
-This branch introduces a source-controlled native initramfs/PID 1 instead of
-modifying the opaque Gate/Gbox binary. It remains a **bring-up prototype**, not
-a complete multi-boot release.
+SelectOS Native has a source-controlled Linux PID 1/initramfs and a separate
+pre-OS UEFI manager. It remains an experimental bring-up system, not a
+production multi-boot release.
 
 Implemented:
-- Source-controlled PID 1 mounts proc, sysfs, devtmpfs, devpts, and volatile
-  tmpfs, populates device nodes with BusyBox mdev, and reports block devices.
-- PID 1 has no username/password prompt, auth client, LAN, internet,
-  PostgreSQL, or server dependency.
-- Reproducible initramfs packaging uses statically linked BusyBox and cpio
-  newc + deterministic gzip. Output is separate under dist/native; the legacy
-  boot/select.img is not overwritten. A compatible kernel is supplied
-  separately.
-- A small BusyBox-shell EFI scanner is included in the initramfs. It reads
-  partition metadata, recognizes the GPT EFI System Partition GUID, mounts
-  candidate ESPs only with `ro,nosuid,nodev,noexec`, checks fixed allowlisted
-  loader paths, and unmounts immediately.
-- A keyboard menu accepts only a numeric index or cancel. It prints a
-  diagnostic selection record; it never executes the EFI file or changes
-  firmware variables.
-- Host-side Python discovery and selector prototypes remain available for
-  offline fixture testing and structured JSON output.
-- Unit/regression tests cover GPT GUID recognition, host selector path
-  allowlisting, initramfs shell menu selection, and builder safety.
+- Source-controlled PID 1 mounts proc, sysfs, devtmpfs, devpts and volatile
+  tmpfs, populates devices with BusyBox mdev, and reports block devices.
+- No username/password login, auth client, LAN, internet, PostgreSQL or
+  Control Center dependency exists in the boot path.
+- Linux kernel source is pinned to upstream Linux 6.18.65 by archive SHA-256;
+  the x86_64 kernel config fragment is tracked in the repository.
+- Kernel build metadata records source hash, config and compiler/binutils
+  versions. Initramfs staging normalizes timestamps, uses sorted newc cpio,
+  and deterministic gzip headers.
+- GRUB is the Native image's first-stage menu and presents Native runtime,
+  recovery console and the experimental UEFI OS-loader manager as separate
+  choices.
+- Recovery boot passes `selectos.recovery=1` to PID 1 and opens a local
+  BusyBox shell on the firmware/GRUB console. Mount failures are logged;
+  scanner failure requests recovery.
+- The optional signing helper creates separately signed EFI-manager and
+  kernel copies and verifies them against the supplied certificate.
 
-## Host-side prototype usage
+## Important architecture boundaries
 
-On a Linux test machine with Python 3:
+UEFI firmware services exist before the kernel takes control. The UEFI
+manager runs in that stage and may use `LoadImage`/`StartImage`. Linux PID 1
+runs later in the initramfs and cannot directly execute EFI applications.
+The Native boot flow therefore uses GRUB as one first-stage menu with three
+explicit paths; it does not mix UEFI Boot Services into PID 1.
 
-    python3 scripts/discover-efi-entries.py > /tmp/selectos-efi.json
-    sudo python3 scripts/discover-efi-entries.py --mount > /tmp/selectos-efi.json
-    python3 scripts/select-boot-entry.py --input /tmp/selectos-efi.json
+The Native kernel and initramfs are now built independently of the opaque
+compatibility image. The current build still extracts the shim/GRUB EFI
+first-stage binaries from `gate-test.img.gz`; a separately pinned and
+audited source for those binaries is still needed for a fully independent
+build.
 
-The host scanner is a separate prototype. The native PID 1 uses the BusyBox
-shell implementation included in the initramfs.
+## Reproducibility boundary
 
-Run tests:
+The kernel source archive is version- and SHA-256-pinned, and its config is
+tracked. Initramfs file ordering, ownership, timestamps and gzip headers are
+normalized. Compiler, binutils, BusyBox, util-linux, cpio, gzip and host
+package versions can still vary; they are recorded, but the build container
+and every host package are not yet pinned to immutable digests. Therefore the
+pipeline is more reproducible, but full bit-for-bit reproducibility has not
+yet been claimed.
 
-    python3 tests/test-efi-discovery.py
-    python3 tests/test-boot-selector.py
-    bash tests/test-native-efi-menu.sh
+## Tests
 
-## Experimental initramfs and image build
+Run host tests:
 
-See [EXPERIMENTAL-NATIVE-IMAGE.md](EXPERIMENTAL-NATIVE-IMAGE.md).
+```sh
+bash tests/test-native-efi-menu.sh
+bash tests/test-native-recovery.sh
+bash tests/test-uefi-loader.sh
+bash tests/test-qemu-ovmf-handoff.sh
+```
 
-On Debian/Ubuntu:
-
-    sudo apt-get update
-    sudo apt-get install -y busybox-static cpio gzip coreutils file
-    sudo bash scripts/build-native-initramfs.sh
-
-Output: `dist/native/select-native.img`, `BUILD-INFO.txt`, and `SHA256SUMS`.
-This archive is not a complete bootable OS image and does not include a kernel.
-
-## Optional Control Center connection
-
-Control Center is not contacted by PID 1. The optional Linux agent runs only
-after the installed OS starts and reports inventory/health. It does not provide
-remote command execution, remote desktop, reboot/shutdown, or login
-synchronization. Server outage does not block local boot or use. See
-[Control Center connection guide](CONTROL-CENTER-CONNECT.md).
+Run the builders with the dependencies documented in
+[EXPERIMENTAL-NATIVE-IMAGE.md](EXPERIMENTAL-NATIVE-IMAGE.md). CI results must
+be checked for the exact commit before claiming they pass.
 
 ## Not implemented / not validated
 
-1. UEFI-stage boot selector and handoff. PID 1 runs after UEFI Boot Services
-   have ended; it cannot directly execute an EFI application.
-2. Firmware boot-variable enumeration, persistent boot configuration,
-   Secure Boot policy, recovery UI, and production-grade failure handling.
-3. Complete vendor-specific loader discovery, architecture-specific paths
-   beyond the initial allowlist, encrypted/RAID filesystems, and duplicate
-   entry resolution.
-4. QEMU/OVMF and physical UEFI validation of Windows and Linux boot.
+1. A complete independently sourced shim/GRUB bootloader chain.
+2. Full recovery/rollback, filesystem repair, automatic fallback after all
+   kernel/firmware failures, and production-grade diagnostics.
+3. Full toolchain/container pinning for bit-for-bit reproducible builds.
+4. Verified Secure Boot chain including first-stage loader trust and key
+   enrollment on representative firmware.
+5. Physical UEFI compatibility testing across vendors and storage controllers.
+6. Production Windows/Linux loader handoff across supported hardware.
 
-This code does **not** yet boot Windows or Linux. Do not flash or deploy it as
-a replacement for the current working image.
-
-## Next engineering steps
-
-- Build a small EFI application that runs before ExitBootServices and owns the
-  actual menu/handoff, with a signed/Secure Boot strategy.
-- Define a strict device-path and loader allowlist and implement explicit
-  cancellation and firmware fallback.
-- Add QEMU/OVMF disk fixtures and automated boot tests, then test representative
-  physical UEFI hardware before release.
+This code does not yet qualify as a complete production login-free
+multi-boot release. Keep the known working boot path available and do not
+flash or deploy this experimental image as a replacement.
 
 ## Safety rules
 
-- Never overwrite the existing boot/select.img from the experimental build.
-- Never partition, format, repair, or write to disks during discovery.
-- Never execute discovered EFI files from the Linux PID 1 menu.
+- Never overwrite the legacy `boot/select.img` or legacy compatibility image
+  from the Native build.
+- Never partition, format, repair, or write to disks during EFI discovery.
+- Never execute discovered EFI files from Linux PID 1.
 - Never write BootNext or efivarfs in this phase.
-- Never require the Control Center/server for initial boot.
-- Never describe this milestone as a complete login-free multi-boot release.
+- Never require Control Center/server availability for initial boot.
+- Never describe the Native milestone as production-ready.
