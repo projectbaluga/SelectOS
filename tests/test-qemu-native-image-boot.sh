@@ -89,7 +89,7 @@ def run_case(image, label, marker, shell_probe=False):
         else:
             raise RuntimeError(f"{label}: timed out waiting for {marker!r}; serial:\n{output.decode(errors='replace')}")
         if shell_probe:
-            serial.sendall(b"echo SELECTOS_RECOVERY_SHELL_OK\n")
+            serial.sendall(b"printf 'SELECTOS_RECOVERY_\\nSHELL_OK\\n' | tr -d '\\n'\n")
             probe_deadline = time.time() + 10
             while time.time() < probe_deadline:
                 try:
