@@ -9,7 +9,12 @@ OUT="${SELECTOS_NATIVE_IMAGE_OUT:-${DIST}/SelectOS-native-experimental.img}"
 TMP_OUT="${OUT}.tmp.${BASHPID}"
 SIZE_MB="${SELECTOS_NATIVE_IMAGE_SIZE_MB:-512}"
 MNT="" LOOP="" PART=""
-required=("${ROOT}/boot/vmlinuz" "${ROOT}/EFI/BOOT/BOOTX64.EFI" "${ROOT}/EFI/BOOT/grubx64.efi" "${ROOT}/EFI/BOOT/mmx64.efi" "${ROOT}/EFI/BOOT/grub.cfg" "${ROOT}/boot/grub/grub.cfg" "${ROOT}/config/select.json" "${DIST}/select-native.img" "${DIST}/selectos.efi")
+SIGNED_STATUS=false
+if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then SIGNED_STATUS=true; fi
+required=("${ROOT}/EFI/BOOT/BOOTX64.EFI" "${ROOT}/EFI/BOOT/grubx64.efi" "${ROOT}/EFI/BOOT/mmx64.efi" "${ROOT}/EFI/BOOT/grub.cfg" "${ROOT}/config/grub-native.cfg" "${ROOT}/config/select.json" "${DIST}/vmlinuz" "${DIST}/select-native.img" "${DIST}/selectos.efi")
+if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
+  required+=("${DIST}/vmlinuz.signed" "${DIST}/selectos.efi.signed")
+fi
 for f in "${required[@]}"; do [[ -s "$f" ]] || { echo "ERROR: Required input missing or empty: $f" >&2; exit 1; }; done
 for cmd in dd parted losetup mkfs.vfat mount umount sync file install sleep mv rm cp mkdir rmdir touch sha256sum; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: Missing build dependency: $cmd" >&2; exit 1; }
@@ -42,23 +47,32 @@ install -m 0644 "${ROOT}/EFI/BOOT/BOOTX64.EFI" "$MNT/EFI/BOOT/BOOTX64.EFI"
 install -m 0644 "${ROOT}/EFI/BOOT/grubx64.efi" "$MNT/EFI/BOOT/grubx64.efi"
 install -m 0644 "${ROOT}/EFI/BOOT/mmx64.efi" "$MNT/EFI/BOOT/mmx64.efi"
 install -m 0644 "${ROOT}/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/grub.cfg"
-install -m 0644 "${DIST}/selectos.efi" "$MNT/EFI/SelectOS/selectos.efi"
-install -m 0644 "${ROOT}/boot/vmlinuz" "$MNT/boot/vmlinuz"
+if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
+  install -m 0644 "${DIST}/selectos.efi.signed" "$MNT/EFI/SelectOS/selectos.efi"
+  install -m 0644 "${DIST}/vmlinuz.signed" "$MNT/boot/vmlinuz"
+else
+  install -m 0644 "${DIST}/selectos.efi" "$MNT/EFI/SelectOS/selectos.efi"
+  install -m 0644 "${DIST}/vmlinuz" "$MNT/boot/vmlinuz"
+fi
 install -m 0644 "${DIST}/select-native.img" "$MNT/boot/select.img"
-install -m 0644 "${ROOT}/boot/grub/grub.cfg" "$MNT/boot/grub/grub.cfg"
+install -m 0644 "${ROOT}/config/grub-native.cfg" "$MNT/boot/grub/grub.cfg"
 install -m 0644 "${ROOT}/config/select.json" "$MNT/selectos.json"
 touch "$MNT/gate.marker"
 if [[ -d "${ROOT}/icons" ]]; then cp -r "${ROOT}/icons/." "$MNT/icons/"; fi
-cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<'INFO'
+cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
-BOOT_SELECTOR=uefi-stage-menu-experimental
+BOOT_SELECTOR=grub-native-menu-with-uefi-handoff
 OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
-UEFI_APP_SIGNED=false
+UEFI_APP_SIGNED=$SIGNED_STATUS
+KERNEL_SIGNED=$SIGNED_STATUS
+BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu
+RECOVERY_MODE=selectos.recovery=1
+KERNEL_VERSION=6.18.65
 PRODUCTION_READY=false
-WARNING=Experimental UEFI handoff; Secure Boot trust and hardware compatibility are not validated.
+WARNING=Experimental boot chain; firmware trust, first-stage signatures and physical hardware compatibility are not validated.
 INFO
 sync
 umount "$MNT"; rmdir "$MNT"; MNT=""
@@ -66,20 +80,29 @@ losetup -d "$LOOP"; LOOP=""
 trap - EXIT
 mv -- "$TMP_OUT" "$OUT"
 [[ -s "$OUT" ]] || { echo "ERROR: Native image was not created." >&2; exit 1; }
-cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<'INFO'
+cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
 LOGIN_FREE=true
 BOOT_SELECTOR=uefi-stage-menu-experimental
 OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
-UEFI_APP_SIGNED=false
+UEFI_APP_SIGNED=$SIGNED_STATUS
+KERNEL_SIGNED=$SIGNED_STATUS
+BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu
+RECOVERY_MODE=selectos.recovery=1
+KERNEL_VERSION=6.18.65
 PRODUCTION_READY=false
-WARNING=Experimental UEFI handoff; Secure Boot trust, QEMU/OVMF and physical hardware compatibility are not validated.
+WARNING=Experimental boot chain; firmware trust, first-stage signatures, QEMU/OVMF and physical hardware compatibility are not validated.
 INFO
 OUT_FOR_SUM="$OUT"
 case "$OUT" in "$ROOT"/*) OUT_FOR_SUM="${OUT#"$ROOT"/}" ;; esac
-(cd "$ROOT" && sha256sum "$OUT_FOR_SUM" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt" > "dist/native/IMAGE-SHA256SUMS")
+SUM_FILES=("$OUT_FOR_SUM" "dist/native/vmlinuz" "dist/native/select-native.img" "dist/native/selectos.efi" "dist/native/IMAGE-BUILD-INFO.txt")
+if [[ "$SIGNED_STATUS" == "true" ]]; then
+  SUM_FILES+=("dist/native/vmlinuz.signed" "dist/native/selectos.efi.signed")
+  [[ ! -s "$DIST/SECURE-BOOT-SIGNING-INFO.txt" ]] || SUM_FILES+=("dist/native/SECURE-BOOT-SIGNING-INFO.txt")
+fi
+(cd "$ROOT" && sha256sum "${SUM_FILES[@]}" > "dist/native/IMAGE-SHA256SUMS")
 file "$DIST/selectos.efi"; file "$OUT"
 echo "Experimental native image created: $OUT"
 echo "WARNING: UEFI handoff is experimental and the image is not production-ready."
