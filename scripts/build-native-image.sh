@@ -9,6 +9,8 @@ OUT="${SELECTOS_NATIVE_IMAGE_OUT:-${DIST}/SelectOS-native-experimental.img}"
 TMP_OUT="${OUT}.tmp.${BASHPID}"
 SIZE_MB="${SELECTOS_NATIVE_IMAGE_SIZE_MB:-512}"
 MNT="" LOOP="" PART=""
+SIGNED_STATUS=false
+if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then SIGNED_STATUS=true; fi
 required=("${ROOT}/EFI/BOOT/BOOTX64.EFI" "${ROOT}/EFI/BOOT/grubx64.efi" "${ROOT}/EFI/BOOT/mmx64.efi" "${ROOT}/EFI/BOOT/grub.cfg" "${ROOT}/config/grub-native.cfg" "${ROOT}/config/select.json" "${DIST}/vmlinuz" "${DIST}/select-native.img" "${DIST}/selectos.efi")
 if [[ "${SELECTOS_USE_SIGNED_ARTIFACTS:-0}" == "1" ]]; then
   required+=("${DIST}/vmlinuz.signed" "${DIST}/selectos.efi.signed")
@@ -64,8 +66,8 @@ LOGIN_FREE=true
 BOOT_SELECTOR=uefi-stage-menu-experimental
 OS_DISCOVERY=uefi-simple-filesystem-allowlist
 UEFI_CHAINLOADER=loadimage-startimage-experimental
-UEFI_APP_SIGNED=${SELECTOS_USE_SIGNED_ARTIFACTS:-false}
-KERNEL_SIGNED=${SELECTOS_USE_SIGNED_ARTIFACTS:-false}
+UEFI_APP_SIGNED=$SIGNED_STATUS
+KERNEL_SIGNED=$SIGNED_STATUS
 BOOT_ARCHITECTURE=grub-first-stage-native-kernel-or-uefi-loader-menu
 RECOVERY_MODE=selectos.recovery=1
 KERNEL_VERSION=6.18.65
