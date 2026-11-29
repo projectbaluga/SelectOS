@@ -1,93 +1,934 @@
 #include <efi.h>
 #include <efilib.h>
+#include <efiprot.h>
+#include "native-audit.h"
 #include "native-audit-http.h"
-#define SELECTOS_AUDIT_CONFIG_MAX 1024
-#define SELECTOS_AUDIT_BODY_MAX (64U*1024U)
-#define SELECTOS_AUDIT_DEVICE_MAX 64
-#define SELECTOS_AUDIT_TOKEN_MAX 256
-typedef struct { CHAR8 host[16],port[6],device_id[SELECTOS_AUDIT_DEVICE_MAX],token[SELECTOS_AUDIT_TOKEN_MAX],url[96]; } SELECTOS_AUDIT_CONFIG;
 
-/* Strict ASCII IPv4 parser: exactly four decimal octets, each 0..255. */
-static BOOLEAN AuditIPv4(const CHAR8 *s, CHAR8 out[16]) {
- UINTN i=0,n=0,dots=0,value=0,digits=0,segment=0;
- if(!s) return FALSE;
- while(s[i]) { CHAR8 ch=s[i++];
-  if(ch>='0'&&ch<='9') { if(digits==0){value=0;segment=i-1;} value=value*10+(UINTN)(ch-'0'); if(++digits>3||value>255||n>=15)return FALSE; out[n++]=ch; }
-  else if(ch=='.'&&digits&&dots<3) { if(digits>1&&s[segment]=='0')return FALSE; if(n>=15)return FALSE; out[n++]=ch; dots++; value=digits=0; }
-  else return FALSE;
- }
- if(dots!=3||!digits||n>=16||(digits>1&&s[segment]=='0'))return FALSE;
- out[n]=0; return TRUE;
+#define SELECTOS_AUDIT_CONFIG_PATH L"\\EFI\\SelectOS\\native-audit.conf"
+#define SELECTOS_HTTP_TIMEOUT_MS 5000U
+#define SELECTOS_HTTP_CANCEL_WAIT_MS 1500U
+#define SELECTOS_SMBIOS_MAX_BYTES (16U * 1024U * 1024U)
+#define SELECTOS_SMBIOS_MAX_RECORDS 4096U
+
+static EFI_GUID SelectOSRngGuid =
+    {0x3152bca5,0xeade,0x433d,{0x86,0x2e,0xc0,0x1c,0xdc,0x29,0x1f,0x44}};
+static EFI_GUID SelectOSSmbiosGuid =
+    {0xeb9d2d31,0x2d88,0x11d3,{0x9a,0x16,0x00,0x90,0x27,0x3f,0xc1,0x4d}};
+static EFI_GUID SelectOSSmbios3Guid =
+    {0xf2fd1544,0x9794,0x4a2c,{0x99,0x2e,0xe5,0xbb,0xcf,0x20,0xe3,0x94}};
+static EFI_GUID SelectOSHttpServiceBindingGuid =
+    EFI_HTTP_SERVICE_BINDING_PROTOCOL_GUID;
+static EFI_GUID SelectOSHttpProtocolGuid =
+    EFI_HTTP_PROTOCOL_GUID;
+static EFI_GUID SelectOSSimpleNetworkGuid =
+    EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
+
+typedef struct {
+    CHAR8 Type0Vendor[129];
+    CHAR8 Type0Version[129];
+    CHAR8 Type0Date[129];
+    CHAR8 Type1Manufacturer[129];
+    CHAR8 Type1Product[129];
+    CHAR8 Type1Version[129];
+    CHAR8 Type1Serial[129];
+    CHAR8 Type2Manufacturer[129];
+    CHAR8 Type2Product[129];
+    CHAR8 Type2Version[129];
+    CHAR8 Type2Serial[129];
+} SELECTOS_SMBIOS_INVENTORY;
+
+typedef struct {
+    SELECTOS_SERVICE_BINDING *ServiceBinding;
+    SELECTOS_HTTP_PROTOCOL *Http;
+    EFI_HANDLE Child;
+    BOOLEAN Configured;
+    BOOLEAN RequestInFlight;
+    BOOLEAN ResponseInFlight;
+    EFI_EVENT RequestEvent;
+    EFI_EVENT ResponseEvent;
+    SELECTOS_HTTP_TOKEN RequestToken;
+    SELECTOS_HTTP_TOKEN ResponseToken;
+    SELECTOS_HTTP_MESSAGE RequestMessage;
+    SELECTOS_HTTP_MESSAGE ResponseMessage;
+    SELECTOS_HTTP_REQUEST_DATA RequestData;
+    SELECTOS_HTTP_RESPONSE_DATA ResponseData;
+    SELECTOS_HTTP_CONFIG_DATA HttpConfig;
+    SELECTOS_HTTP_IPV4_ACCESS_POINT AccessPoint;
+    SELECTOS_HTTP_HEADER Headers[3];
+    CHAR16 Url[96];
+    CHAR8 HostHeader[24];
+    CHAR8 TokenHeader[SELECTOS_AUDIT_TOKEN_MAX];
+    VOID *Body;
+    UINTN BodyLength;
+} SELECTOS_HTTP_CONTEXT;
+
+static BOOLEAN AuditEqual(const CHAR8 *left, const CHAR8 *right) {
+    UINTN i = 0;
+    if (left == NULL || right == NULL) return FALSE;
+    while (left[i] != 0 && right[i] != 0) {
+        if (left[i] != right[i]) return FALSE;
+        ++i;
+    }
+    return left[i] == right[i];
 }
-static BOOLEAN AuditPort(const CHAR8 *s, CHAR8 out[6]) {
- UINTN i=0,value=0,n=0; if(!s||!*s)return FALSE;
- while(s[i]) { CHAR8 ch=s[i++]; if(ch<'0'||ch>'9'||++n>5)return FALSE; value=value*10+(UINTN)(ch-'0'); if(value>65535)return FALSE; }
- if(value==0||(n>1&&s[0]=='0'))return FALSE;
- AsciiStrCpy(out,s); return TRUE;
+
+static BOOLEAN AuditPrefix(const CHAR8 *value, const CHAR8 *prefix) {
+    UINTN i = 0;
+    if (value == NULL || prefix == NULL) return FALSE;
+    while (prefix[i] != 0) {
+        if (value[i] != prefix[i]) return FALSE;
+        ++i;
+    }
+    return TRUE;
 }
-static BOOLEAN AuditId(const CHAR8 *s) {
- UINTN i,n=0; if(!s||!*s)return FALSE;
- for(i=0;s[i];i++){CHAR8 ch=s[i];if(!(ch>='a'&&ch<='z')&&!(ch>='A'&&ch<='Z')&&!(ch>='0'&&ch<='9')&&ch!='-'&&ch!='_'&&ch!='.')return FALSE;if(++n>80)return FALSE;}return n>=8;
+
+static BOOLEAN AuditCopy(const CHAR8 *source, CHAR8 *destination, UINTN capacity) {
+    UINTN i = 0;
+    if (source == NULL || destination == NULL || capacity == 0) return FALSE;
+    while (source[i] != 0 && i + 1 < capacity) {
+        destination[i] = source[i];
+        ++i;
+    }
+    if (source[i] != 0) {
+        destination[0] = 0;
+        return FALSE;
+    }
+    destination[i] = 0;
+    return TRUE;
 }
+
+static BOOLEAN AuditIPv4(const CHAR8 *source, CHAR8 destination[16]) {
+    UINTN input = 0, output = 0, octet, digits, value;
+    if (source == NULL || destination == NULL) return FALSE;
+    for (octet = 0; octet < 4; ++octet) {
+        digits = 0;
+        value = 0;
+        while (source[input] >= '0' && source[input] <= '9') {
+            value = value * 10 + (UINTN)(source[input] - '0');
+            if (value > 255 || ++digits > 3 || output >= 15) return FALSE;
+            destination[output++] = source[input++];
+        }
+        if (digits == 0 || (digits > 1 && source[input - digits] == '0'))
+            return FALSE;
+        if (octet != 3) {
+            if (source[input] != '.' || output >= 15) return FALSE;
+            destination[output++] = source[input++];
+        }
+    }
+    if (source[input] != 0) return FALSE;
+    destination[output] = 0;
+    return TRUE;
+}
+
+static BOOLEAN AuditPort(const CHAR8 *source, CHAR8 destination[6]) {
+    UINTN i = 0, digits = 0, value = 0;
+    if (source == NULL || source[0] == 0) return FALSE;
+    while (source[i] != 0) {
+        CHAR8 ch = source[i++];
+        if (ch < '0' || ch > '9' || ++digits > 5) return FALSE;
+        value = value * 10 + (UINTN)(ch - '0');
+        if (value > 65535) return FALSE;
+    }
+    if (value == 0 || (digits > 1 && source[0] == '0')) return FALSE;
+    return AuditCopy(source, destination, 6);
+}
+
+static BOOLEAN AuditId(const CHAR8 *value) {
+    UINTN i, length = 0;
+    if (value == NULL || value[0] == 0) return FALSE;
+    for (i = 0; value[i] != 0; ++i) {
+        CHAR8 ch = value[i];
+        if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+              (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' || ch == '.'))
+            return FALSE;
+        if (++length > 80) return FALSE;
+    }
+    return length >= 8;
+}
+
+BOOLEAN SelectOSAuditParseConfig(const CHAR8 *data, UINTN length,
+                                 SELECTOS_AUDIT_CONFIG *config) {
+    CHAR8 line[320];
+    UINTN position = 0, seen = 0;
+    if (data == NULL || config == NULL || length == 0 ||
+        length >= SELECTOS_AUDIT_CONFIG_MAX) return FALSE;
+    SetMem(config, sizeof(*config), 0);
+    while (position < length) {
+        UINTN lineLength = 0;
+        CHAR8 *equals, *value;
+        while (position < length && data[position] != '\n') {
+            CHAR8 ch = data[position++];
+            if (ch == '\r' || ch < 0x20 || ch > 0x7e ||
+                lineLength + 1 >= sizeof(line)) return FALSE;
+            line[lineLength++] = ch;
+        }
+        if (position < length) ++position;
+        if (lineLength == 0) continue;
+        line[lineLength] = 0;
+        equals = line;
+        while (*equals != 0 && *equals != '=') ++equals;
+        if (*equals != '=') return FALSE;
+        *equals = 0;
+        value = equals + 1;
+        if (*value == 0) return FALSE;
+
+        if (AuditEqual(line, "url")) {
+            CHAR8 endpoint[128];
+            CHAR8 *host, *path, *colon = NULL;
+            UINTN i = 0, endpointLength = 0;
+            if ((seen & 1) != 0 || !AuditCopy(value, endpoint, sizeof(endpoint)))
+                return FALSE;
+            seen |= 1;
+            endpointLength = 0;
+            while (endpoint[endpointLength] != 0) ++endpointLength;
+            if (endpointLength >= sizeof(endpoint) ||
+                !AuditPrefix(endpoint, "http://")) return FALSE;
+            host = endpoint + 7;
+            path = host;
+            while (*path != 0 && *path != '/') {
+                if (*path == ':') {
+                    if (colon != NULL) return FALSE;
+                    colon = path;
+                }
+                ++path;
+            }
+            if (!AuditEqual(path, "/v1/native/audits")) return FALSE;
+            if (colon != NULL) {
+                *colon = 0;
+                if (!AuditPort(colon + 1, config->port)) return FALSE;
+            } else {
+                config->port[0] = '8';
+                config->port[1] = '0';
+                config->port[2] = 0;
+            }
+            if (!AuditIPv4(host, config->host) ||
+                !AuditCopy(value, config->url, sizeof(config->url)))
+                return FALSE;
+            (void)i;
+        } else if (AuditEqual(line, "device_id")) {
+            if ((seen & 2) != 0 || !AuditId(value) ||
+                !AuditCopy(value, config->device_id, sizeof(config->device_id)))
+                return FALSE;
+            seen |= 2;
+        } else if (AuditEqual(line, "token")) {
+            UINTN i, tokenLength = 0;
+            if ((seen & 4) != 0) return FALSE;
+            while (value[tokenLength] != 0) ++tokenLength;
+            if (tokenLength < 32 || tokenLength >= sizeof(config->token))
+                return FALSE;
+            for (i = 0; i < tokenLength; ++i)
+                if (value[i] < 0x21 || value[i] > 0x7e) return FALSE;
+            if (!AuditCopy(value, config->token, sizeof(config->token)))
+                return FALSE;
+            seen |= 4;
+        } else {
+            return FALSE;
+        }
+    }
+    return seen == 7;
+}
+
+static BOOLEAN AuditLeap(UINTN year) {
+    return (year % 4) == 0 && ((year % 100) != 0 || (year % 400) == 0);
+}
+
+static BOOLEAN AuditValidTime(const EFI_TIME *time) {
+    static const UINT8 MonthDays[12] =
+        {31,28,31,30,31,30,31,31,30,31,30,31};
+    UINTN maximum;
+    if (time == NULL || time->Year < 2020 || time->Year > 9999 ||
+        time->Month < 1 || time->Month > 12 || time->Hour > 23 ||
+        time->Minute > 59 || time->Second > 59 ||
+        time->Nanosecond > 999999999 || time->Day < 1 ||
+        time->TimeZone == 2047 || time->TimeZone < -1440 ||
+        time->TimeZone > 1440 || (time->Daylight & ~3) != 0)
+        return FALSE;
+    maximum = MonthDays[time->Month - 1];
+    if (time->Month == 2 && AuditLeap(time->Year)) ++maximum;
+    return time->Day <= maximum;
+}
+
 typedef struct _SELECTOS_RNG_PROTOCOL SELECTOS_RNG_PROTOCOL;
-typedef EFI_STATUS (EFIAPI *SELECTOS_RNG_GET)(SELECTOS_RNG_PROTOCOL *,EFI_GUID *,UINTN,UINT8 *);
-struct _SELECTOS_RNG_PROTOCOL { SELECTOS_RNG_GET GetRNG; };
-static EFI_GUID SelectOSRngGuid={0x3152bca5,0xeade,0x433d,{0x86,0x2e,0xc0,0x1c,0xdc,0x29,0x1f,0x44}};
-static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[64]) {
- UINTN n=0,i;UINT8 random[16];SELECTOS_RNG_PROTOCOL *rng=NULL;EFI_STATUS status;
- if(!t||!out)return FALSE;
- out[n++]='s';out[n++]='e';out[n++]='l';out[n++]='-';
- out[n++]=(CHAR8)('0'+(t->Year/1000)%10);out[n++]=(CHAR8)('0'+(t->Year/100)%10);out[n++]=(CHAR8)('0'+(t->Year/10)%10);out[n++]=(CHAR8)('0'+t->Year%10);
- out[n++]='-';out[n++]=(CHAR8)('0'+t->Month/10);out[n++]=(CHAR8)('0'+t->Month%10);out[n++]=(CHAR8)('0'+t->Day/10);out[n++]=(CHAR8)('0'+t->Day%10);out[n++]='-';
- status=uefi_call_wrapper(BS->LocateProtocol,3,&SelectOSRngGuid,NULL,(VOID **)&rng);
- if(!EFI_ERROR(status)&&rng&&rng->GetRNG&&!EFI_ERROR(uefi_call_wrapper(rng->GetRNG,4,rng,NULL,sizeof(random),random))){
-  static const CHAR8 hex[]="0123456789abcdef";
-  for(i=0;i<sizeof(random);i++){out[n++]=hex[random[i]>>4];out[n++]=hex[random[i]&15];}
- } else { return FALSE; }
- out[n]=0;return AuditId(out);
+typedef EFI_STATUS (EFIAPI *SELECTOS_RNG_GET)(
+    SELECTOS_RNG_PROTOCOL *, EFI_GUID *, UINTN, UINT8 *);
+struct _SELECTOS_RNG_PROTOCOL {
+    SELECTOS_RNG_GET GetRNG;
+};
+
+static BOOLEAN AuditGenerateId(const EFI_TIME *time, CHAR8 output[64]) {
+    UINT8 random[16];
+    SELECTOS_RNG_PROTOCOL *rng = NULL;
+    EFI_STATUS status;
+    static const CHAR8 hex[] = "0123456789abcdef";
+    UINTN used = 0, i;
+    if (time == NULL || output == NULL) return FALSE;
+#define ID_CHAR(c) do { output[used++] = (CHAR8)(c); } while (0)
+    ID_CHAR('s'); ID_CHAR('e'); ID_CHAR('l'); ID_CHAR('-');
+    ID_CHAR('0' + (time->Year / 1000) % 10);
+    ID_CHAR('0' + (time->Year / 100) % 10);
+    ID_CHAR('0' + (time->Year / 10) % 10);
+    ID_CHAR('0' + time->Year % 10);
+    ID_CHAR('-');
+    ID_CHAR('0' + time->Month / 10); ID_CHAR('0' + time->Month % 10);
+    ID_CHAR('0' + time->Day / 10); ID_CHAR('0' + time->Day % 10);
+    ID_CHAR('-');
+#undef ID_CHAR
+    status = uefi_call_wrapper(BS->LocateProtocol, 3, &SelectOSRngGuid,
+                               NULL, (VOID **)&rng);
+    if (EFI_ERROR(status) || rng == NULL || rng->GetRNG == NULL)
+        return FALSE;
+    status = uefi_call_wrapper(rng->GetRNG, 4, rng, NULL,
+                               sizeof(random), random);
+    if (EFI_ERROR(status)) return FALSE;
+    for (i = 0; i < sizeof(random); ++i) {
+        output[used++] = hex[random[i] >> 4];
+        output[used++] = hex[random[i] & 0x0f];
+    }
+    output[used] = 0;
+    return AuditId(output);
 }
-static BOOLEAN AuditLeap(UINTN y){return y%4==0&&(y%100!=0||y%400==0);}
-static BOOLEAN AuditValidTime(const EFI_TIME *t) {
- static const UINT8 days[12]={31,28,31,30,31,30,31,31,30,31,30,31}; UINTN maxday;
- if(!t||t->Year<2020||t->Year>9999||t->Month<1||t->Month>12||t->Hour>23||t->Minute>59||t->Second>59||t->Nanosecond>999999999||t->Day<1)return FALSE;
- maxday=days[t->Month-1];if(t->Month==2&&AuditLeap(t->Year))maxday++;
- if(t->Day>maxday||t->TimeZone==2047||t->TimeZone < -1440||t->TimeZone>1440||(t->Daylight&~3))return FALSE;
- return TRUE;
+
+static VOID AuditAppendNumber(CHAR8 *output, UINTN *used, UINTN capacity,
+                              UINTN value) {
+    CHAR8 digits[24];
+    UINTN count = 0, i;
+    do {
+        digits[count++] = (CHAR8)('0' + value % 10);
+        value /= 10;
+    } while (value != 0 && count < sizeof(digits));
+    for (i = count; i > 0; --i) {
+        if (*used + 1 >= capacity) return;
+        output[(*used)++] = digits[i - 1];
+        output[*used] = 0;
+    }
 }
-/* Exported for the firmware entry point and the host regression harness. */
-BOOLEAN SelectOSAuditParseConfig(const CHAR8 *data, UINTN length, SELECTOS_AUDIT_CONFIG *cfg) {
- CHAR8 line[320]; UINTN pos=0,seen=0;
- if(!data||!cfg||!length||length>=SELECTOS_AUDIT_CONFIG_MAX)return FALSE;
- SetMem(cfg,sizeof(*cfg),0);
- while(pos<length) { UINTN n=0; CHAR8 *eq,*v;
-  while(pos<length&&data[pos]!='\n'){CHAR8 c=data[pos++];if(c=='\r'||c<0x20||c>0x7e||n+1>=sizeof(line))return FALSE;line[n++]=c;}
-  if(pos<length)pos++; if(!n)continue; line[n]=0; eq=line;while(*eq&&*eq!='=')eq++;if(*eq!='=')return FALSE;*eq=0;v=eq+1;if(!*v)return FALSE;
-  if(AsciiStrCmp(line,"url")==0){CHAR8 endpoint[128],*h,*slash,*colon=NULL;UINTN elen=AsciiStrLen(v);if(seen&1)return FALSE;seen|=1;if(AsciiStrnCmp(v,"http://",7)||elen>=sizeof(endpoint))return FALSE;AsciiStrCpy(endpoint,v);h=endpoint+7;slash=h;while(*slash&&*slash!='/'){if(*slash==':'){if(colon)return FALSE;colon=slash;}slash++;}if(AsciiStrCmp(slash,"/v1/native/audits"))return FALSE;
-   if(colon){*colon=0;if(!AuditPort(colon+1,cfg->port))return FALSE;}else AsciiStrCpy(cfg->port,"80");
-   if(!AuditIPv4(h,cfg->host))return FALSE;AsciiStrCpy(cfg->url,v);
-  } else if(AsciiStrCmp(line,"device_id")==0){if(seen&2||!AuditId(v))return FALSE;seen|=2;AsciiStrCpy(cfg->device_id,v);
-  } else if(AsciiStrCmp(line,"token")==0){UINTN i,nv=AsciiStrLen(v);if(seen&4||nv<32||nv>=sizeof(cfg->token))return FALSE;for(i=0;i<nv;i++)if(v[i]<0x21||v[i]>0x7e)return FALSE;seen|=4;AsciiStrCpy(cfg->token,v);
-  } else return FALSE;
- }
- return seen==7;
+
+static BOOLEAN AuditAppend(CHAR8 *output, UINTN *used, UINTN capacity,
+                           const CHAR8 *text) {
+    UINTN i;
+    if (text == NULL) return FALSE;
+    for (i = 0; text[i] != 0; ++i) {
+        if (*used + 1 >= capacity) return FALSE;
+        output[(*used)++] = text[i];
+    }
+    output[*used] = 0;
+    return TRUE;
 }
-static BOOLEAN AuditPut(CHAR8 *out,UINTN *used,UINTN cap,CHAR8 c){if(*used+1>=cap)return FALSE;out[(*used)++]=c;out[*used]=0;return TRUE;}
-static BOOLEAN AuditText(CHAR8 *out,UINTN *used,UINTN cap,const CHAR8 *s){UINTN i;if(!s)return FALSE;for(i=0;s[i];i++)if(!AuditPut(out,used,cap,s[i]))return FALSE;return TRUE;}
-static BOOLEAN AuditJsonString(CHAR8 *out,UINTN *used,UINTN cap,const CHAR8 *s){UINTN i;if(!AuditPut(out,used,cap,'"'))return FALSE;for(i=0;s&&s[i];i++){UINT8 c=(UINT8)s[i];if(c<0x20)return FALSE;if(c=='"'||c=='\\')if(!AuditPut(out,used,cap,'\\'))return FALSE;if(!AuditPut(out,used,cap,(CHAR8)c))return FALSE;}return AuditPut(out,used,cap,'"');}
-/* Empty inventory values are explicit: never infer hardware we cannot read. */
-BOOLEAN SelectOSAuditBuildPayload(const SELECTOS_AUDIT_CONFIG *cfg,const EFI_TIME *t,CHAR8 *out,UINTN cap,UINTN *length) {
- UINTN n=0;CHAR8 ts[40],id[64];UINTN p=0;INTN tz;
- if(!cfg||!AuditValidTime(t)||!AuditGenerateId(t,id)||!out||!length||cap>SELECTOS_AUDIT_BODY_MAX||cap<512)return FALSE;
- ts[p++]=(CHAR8)('0'+(t->Year/1000)%10);ts[p++]=(CHAR8)('0'+(t->Year/100)%10);ts[p++]=(CHAR8)('0'+(t->Year/10)%10);ts[p++]=(CHAR8)('0'+t->Year%10);
- ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Month/10);ts[p++]=(CHAR8)('0'+t->Month%10);ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Day/10);ts[p++]=(CHAR8)('0'+t->Day%10);ts[p++]='T';ts[p++]=(CHAR8)('0'+t->Hour/10);ts[p++]=(CHAR8)('0'+t->Hour%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Minute/10);ts[p++]=(CHAR8)('0'+t->Minute%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Second/10);ts[p++]=(CHAR8)('0'+t->Second%10);
- tz=t->TimeZone;
- if(tz==0)ts[p++]='Z';else{UINTN off=(UINTN)(tz<0?-tz:tz);ts[p++]=(tz<0)?'-':'+';ts[p++]=(CHAR8)('0'+(off/60)/10);ts[p++]=(CHAR8)('0'+(off/60)%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+(off%60)/10);ts[p++]=(CHAR8)('0'+(off%60)%10);}ts[p]=0;
- SetMem(out,cap,0);
-#define TXT(x) do{if(!AuditText(out,&n,cap,(x)))return FALSE;}while(0)
-#define JS(x) do{if(!AuditJsonString(out,&n,cap,(x)))return FALSE;}while(0)
- TXT("{\"device_id\":");JS(cfg->device_id);TXT(",\"audit_id\":");JS(id);TXT(",\"collected_at\":");JS(ts);
- TXT(",\"manufacturer\":\"\",\"model\":\"\",\"firmware_vendor\":\"\",\"firmware_version\":\"\",\"boot_mode\":\"UEFI\",\"cpu_model\":\"\",\"cpu_cores\":0,\"memory_bytes\":0,\"selectos_version\":\"native-dev\",\"disks\":[],\"boot_entries\":[]}");
- *length=n;return n<=SELECTOS_AUDIT_BODY_MAX;
-#undef TXT
-#undef JS
+
+static BOOLEAN AuditAppendChar(CHAR8 *output, UINTN *used, UINTN capacity,
+                               CHAR8 value) {
+    if (*used + 1 >= capacity) return FALSE;
+    output[(*used)++] = value;
+    output[*used] = 0;
+    return TRUE;
+}
+
+static BOOLEAN AuditAppendJsonString(CHAR8 *output, UINTN *used,
+                                     UINTN capacity, const CHAR8 *value) {
+    UINTN i;
+    if (!AuditAppendChar(output, used, capacity, '"')) return FALSE;
+    for (i = 0; value != NULL && value[i] != 0; ++i) {
+        UINT8 ch = (UINT8)value[i];
+        if (ch < 0x20 || ch > 0x7e) ch = '?';
+        if (ch == '"' || ch == '\\')
+            if (!AuditAppendChar(output, used, capacity, '\\')) return FALSE;
+        if (!AuditAppendChar(output, used, capacity, (CHAR8)ch)) return FALSE;
+    }
+    return AuditAppendChar(output, used, capacity, '"');
+}
+
+static VOID AuditUtf16ToAscii(const CHAR16 *input, CHAR8 *output,
+                              UINTN capacity) {
+    UINTN i = 0;
+    if (output == NULL || capacity == 0) return;
+    if (input != NULL) {
+        while (input[i] != 0 && i + 1 < capacity) {
+            UINT16 ch = (UINT16)input[i];
+            output[i] = (ch >= 0x20 && ch <= 0x7e) ? (CHAR8)ch : '?';
+            ++i;
+        }
+    }
+    output[i] = 0;
+}
+
+static VOID AuditFormatRevision(UINT32 revision, CHAR8 output[24]) {
+    UINTN used = 0;
+    output[0] = 0;
+    AuditAppendNumber(output, &used, 24, (revision >> 16) & 0xffff);
+    AuditAppendChar(output, &used, 24, '.');
+    AuditAppendNumber(output, &used, 24, revision & 0xffff);
+}
+
+static VOID AuditFormatTime(const EFI_TIME *time, CHAR8 output[40]) {
+    UINTN used = 0, offset;
+#define TIME_CHAR(c) AuditAppendChar(output, &used, 40, (CHAR8)(c))
+#define TIME_TWO(v) do { TIME_CHAR('0' + ((v) / 10) % 10); TIME_CHAR('0' + (v) % 10); } while (0)
+    output[0] = 0;
+    TIME_CHAR('0' + (time->Year / 1000) % 10);
+    TIME_CHAR('0' + (time->Year / 100) % 10);
+    TIME_CHAR('0' + (time->Year / 10) % 10);
+    TIME_CHAR('0' + time->Year % 10);
+    TIME_CHAR('-'); TIME_TWO(time->Month); TIME_CHAR('-'); TIME_TWO(time->Day);
+    TIME_CHAR('T'); TIME_TWO(time->Hour); TIME_CHAR(':');
+    TIME_TWO(time->Minute); TIME_CHAR(':'); TIME_TWO(time->Second);
+    if (time->TimeZone == 0) {
+        TIME_CHAR('Z');
+    } else {
+        offset = (UINTN)(time->TimeZone < 0 ? -(INTN)time->TimeZone :
+                         (INTN)time->TimeZone);
+        TIME_CHAR(time->TimeZone < 0 ? '-' : '+');
+        TIME_TWO(offset / 60); TIME_CHAR(':'); TIME_TWO(offset % 60);
+    }
+#undef TIME_TWO
+#undef TIME_CHAR
+}
+
+static BOOLEAN AuditChecksumValid(const UINT8 *data, UINTN length) {
+    UINTN i;
+    UINT8 sum = 0;
+    for (i = 0; i < length; ++i) sum = (UINT8)(sum + data[i]);
+    return sum == 0;
+}
+
+static VOID AuditSmbiosString(const UINT8 *record, const UINT8 *tableEnd,
+                              UINT8 stringIndex, CHAR8 *output,
+                              UINTN capacity) {
+    const UINT8 *cursor;
+    UINTN current = 1, used = 0;
+    if (output == NULL || capacity == 0) return;
+    output[0] = 0;
+    if (record == NULL || stringIndex == 0 || record[1] < 4) return;
+    cursor = record + record[1];
+    while (cursor + 1 < tableEnd && !(cursor[0] == 0 && cursor[1] == 0)) {
+        const UINT8 *start = cursor;
+        while (cursor < tableEnd && *cursor != 0) ++cursor;
+        if (cursor >= tableEnd) return;
+        if (current == stringIndex) {
+            while (start < cursor && used + 1 < capacity) {
+                UINT8 ch = *start++;
+                output[used++] = (ch >= 0x20 && ch <= 0x7e) ?
+                                 (CHAR8)ch : '?';
+            }
+            output[used] = 0;
+            return;
+        }
+        ++current;
+        ++cursor;
+    }
+}
+
+static const UINT8 *AuditSmbiosNext(const UINT8 *record,
+                                    const UINT8 *tableEnd) {
+    const UINT8 *cursor;
+    if (record == NULL || record + 4 > tableEnd || record[1] < 4 ||
+        record + record[1] > tableEnd) return NULL;
+    cursor = record + record[1];
+    while (cursor + 1 < tableEnd) {
+        if (cursor[0] == 0 && cursor[1] == 0) return cursor + 2;
+        ++cursor;
+    }
+    return NULL;
+}
+
+static VOID AuditParseSmbiosTable(UINT8 *table, UINTN tableLength,
+                                  SELECTOS_SMBIOS_INVENTORY *inventory) {
+    UINT8 *cursor = table;
+    UINT8 *end = table + tableLength;
+    UINTN records = 0;
+    if (table == NULL || inventory == NULL || tableLength < 4 ||
+        tableLength > SELECTOS_SMBIOS_MAX_BYTES) return;
+    while (cursor + 4 <= end && records++ < SELECTOS_SMBIOS_MAX_RECORDS) {
+        UINT8 type = cursor[0], formattedLength = cursor[1];
+        const UINT8 *next;
+        if (formattedLength < 4 || cursor + formattedLength > end) break;
+        if (type == 0 && formattedLength > 8) {
+            AuditSmbiosString(cursor, end, cursor[4],
+                              inventory->Type0Vendor, sizeof(inventory->Type0Vendor));
+            AuditSmbiosString(cursor, end, cursor[5],
+                              inventory->Type0Version, sizeof(inventory->Type0Version));
+            AuditSmbiosString(cursor, end, cursor[8],
+                              inventory->Type0Date, sizeof(inventory->Type0Date));
+        } else if (type == 1 && formattedLength >= 8) {
+            AuditSmbiosString(cursor, end, cursor[4],
+                              inventory->Type1Manufacturer, sizeof(inventory->Type1Manufacturer));
+            AuditSmbiosString(cursor, end, cursor[5],
+                              inventory->Type1Product, sizeof(inventory->Type1Product));
+            AuditSmbiosString(cursor, end, cursor[6],
+                              inventory->Type1Version, sizeof(inventory->Type1Version));
+            AuditSmbiosString(cursor, end, cursor[7],
+                              inventory->Type1Serial, sizeof(inventory->Type1Serial));
+        } else if (type == 2 && formattedLength >= 8) {
+            AuditSmbiosString(cursor, end, cursor[4],
+                              inventory->Type2Manufacturer, sizeof(inventory->Type2Manufacturer));
+            AuditSmbiosString(cursor, end, cursor[5],
+                              inventory->Type2Product, sizeof(inventory->Type2Product));
+            AuditSmbiosString(cursor, end, cursor[6],
+                              inventory->Type2Version, sizeof(inventory->Type2Version));
+            AuditSmbiosString(cursor, end, cursor[7],
+                              inventory->Type2Serial, sizeof(inventory->Type2Serial));
+        }
+        if (type == 127) break;
+        next = AuditSmbiosNext(cursor, end);
+        if (next == NULL || next <= cursor) break;
+        cursor = (UINT8 *)next;
+    }
+}
+
+static VOID AuditCollectSmbios(SELECTOS_SMBIOS_INVENTORY *inventory) {
+    UINTN i;
+    if (inventory == NULL || ST == NULL || ST->ConfigurationTable == NULL)
+        return;
+    SetMem(inventory, sizeof(*inventory), 0);
+    for (i = 0; i < ST->NumberOfTableEntries; ++i) {
+        EFI_CONFIGURATION_TABLE *entry = &ST->ConfigurationTable[i];
+        UINT8 *point = (UINT8 *)entry->VendorTable;
+        if (point == NULL) continue;
+        if (CompareGuid(&entry->VendorGuid, &SelectOSSmbiosGuid)) {
+            UINTN entryLength, tableLength;
+            UINT32 tableAddress;
+            if (point[0] != '_' || point[1] != 'S' || point[2] != 'M' ||
+                point[3] != '_' || point[16] != '_' || point[17] != 'D' ||
+                point[18] != 'M' || point[19] != 'I' || point[20] != '_')
+                continue;
+            entryLength = point[5];
+            if (entryLength < 31 || entryLength > 64 ||
+                !AuditChecksumValid(point, entryLength) ||
+                !AuditChecksumValid(point + 16, 15)) continue;
+            tableLength = (UINTN)point[22] | ((UINTN)point[23] << 8);
+            tableAddress = (UINT32)point[24] |
+                           ((UINT32)point[25] << 8) |
+                           ((UINT32)point[26] << 16) |
+                           ((UINT32)point[27] << 24);
+            if (tableLength != 0 && tableLength <= SELECTOS_SMBIOS_MAX_BYTES &&
+                tableAddress != 0)
+                AuditParseSmbiosTable((UINT8 *)(UINTN)tableAddress,
+                                      tableLength, inventory);
+            return;
+        }
+        if (CompareGuid(&entry->VendorGuid, &SelectOSSmbios3Guid)) {
+            UINTN entryLength, tableLength;
+            UINT64 tableAddress = 0;
+            if (point[0] != '_' || point[1] != 'S' || point[2] != 'M' ||
+                point[3] != '3' || point[4] != '_') continue;
+            entryLength = point[6];
+            if (entryLength < 24 || entryLength > 64 ||
+                !AuditChecksumValid(point, entryLength)) continue;
+            tableLength = (UINTN)point[12] | ((UINTN)point[13] << 8) |
+                          ((UINTN)point[14] << 16) | ((UINTN)point[15] << 24);
+            tableAddress = (UINT64)point[16] |
+                           ((UINT64)point[17] << 8) |
+                           ((UINT64)point[18] << 16) |
+                           ((UINT64)point[19] << 24) |
+                           ((UINT64)point[20] << 32) |
+                           ((UINT64)point[21] << 40) |
+                           ((UINT64)point[22] << 48) |
+                           ((UINT64)point[23] << 56);
+            if (tableLength != 0 && tableLength <= SELECTOS_SMBIOS_MAX_BYTES &&
+                tableAddress != 0)
+                AuditParseSmbiosTable((UINT8 *)(UINTN)tableAddress,
+                                      tableLength, inventory);
+            return;
+        }
+    }
+}
+
+static BOOLEAN AuditBuildPayload(const SELECTOS_AUDIT_CONFIG *config,
+                                 const EFI_TIME *time,
+                                 const CHAR16 *selectedLabel,
+                                 const CHAR16 *selectedPath,
+                                 CHAR8 *output, UINTN capacity,
+                                 UINTN *length) {
+    SELECTOS_SMBIOS_INVENTORY smbios;
+    CHAR8 auditId[64], timestamp[40], firmwareVendor[129], firmwareVersion[24];
+    CHAR8 label[256], path[256];
+    UINTN used = 0;
+    if (config == NULL || !AuditValidTime(time) || output == NULL ||
+        length == NULL || capacity < 512 || capacity > SELECTOS_AUDIT_BODY_MAX ||
+        !AuditGenerateId(time, auditId)) return FALSE;
+    AuditCollectSmbios(&smbios);
+    AuditFormatTime(time, timestamp);
+    AuditUtf16ToAscii(ST != NULL ? ST->FirmwareVendor : NULL,
+                      firmwareVendor, sizeof(firmwareVendor));
+    AuditFormatRevision(ST != NULL ? ST->FirmwareRevision : 0, firmwareVersion);
+    AuditUtf16ToAscii(selectedLabel, label, sizeof(label));
+    AuditUtf16ToAscii(selectedPath, path, sizeof(path));
+    output[0] = 0;
+#define AUDIT_TEXT(value) do { if (!AuditAppend(output, &used, capacity, (value))) return FALSE; } while (0)
+#define AUDIT_JSON(value) do { if (!AuditAppendJsonString(output, &used, capacity, (value))) return FALSE; } while (0)
+    AUDIT_TEXT("{\"device_id\":"); AUDIT_JSON(config->device_id);
+    AUDIT_TEXT(",\"audit_id\":"); AUDIT_JSON(auditId);
+    AUDIT_TEXT(",\"collected_at\":"); AUDIT_JSON(timestamp);
+    AUDIT_TEXT(",\"manufacturer\":"); AUDIT_JSON(smbios.Type1Manufacturer);
+    AUDIT_TEXT(",\"model\":"); AUDIT_JSON(smbios.Type1Product);
+    AUDIT_TEXT(",\"firmware_vendor\":"); AUDIT_JSON(firmwareVendor);
+    AUDIT_TEXT(",\"firmware_version\":"); AUDIT_JSON(firmwareVersion);
+    AUDIT_TEXT(",\"boot_mode\":\"UEFI\",\"cpu_model\":\"\",\"cpu_cores\":0,\"memory_bytes\":0,\"selectos_version\":\"native-dev\",\"disks\":[],\"boot_entries\":[{\"label\":");
+    AUDIT_JSON(label);
+    AUDIT_TEXT(",\"path\":"); AUDIT_JSON(path);
+    AUDIT_TEXT(",\"selected\":true}],\"smbios\":{\"type0\":{\"vendor\":");
+    AUDIT_JSON(smbios.Type0Vendor);
+    AUDIT_TEXT(",\"version\":"); AUDIT_JSON(smbios.Type0Version);
+    AUDIT_TEXT(",\"release_date\":"); AUDIT_JSON(smbios.Type0Date);
+    AUDIT_TEXT("},\"type1\":{\"manufacturer\":"); AUDIT_JSON(smbios.Type1Manufacturer);
+    AUDIT_TEXT(",\"product\":"); AUDIT_JSON(smbios.Type1Product);
+    AUDIT_TEXT(",\"version\":"); AUDIT_JSON(smbios.Type1Version);
+    AUDIT_TEXT(",\"serial\":"); AUDIT_JSON(smbios.Type1Serial);
+    AUDIT_TEXT("},\"type2\":{\"manufacturer\":"); AUDIT_JSON(smbios.Type2Manufacturer);
+    AUDIT_TEXT(",\"product\":"); AUDIT_JSON(smbios.Type2Product);
+    AUDIT_TEXT(",\"version\":"); AUDIT_JSON(smbios.Type2Version);
+    AUDIT_TEXT(",\"serial\":"); AUDIT_JSON(smbios.Type2Serial);
+    AUDIT_TEXT("}}}");
+#undef AUDIT_TEXT
+#undef AUDIT_JSON
+    *length = used;
+    return used <= SELECTOS_AUDIT_BODY_MAX;
+}
+
+static EFI_STATUS AuditReadConfig(EFI_HANDLE imageHandle, CHAR8 *buffer,
+                                  UINTN *length) {
+    EFI_LOADED_IMAGE *loadedImage = NULL;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *fileSystem = NULL;
+    EFI_FILE_HANDLE root = NULL, file = NULL;
+    EFI_STATUS status;
+    UINTN bytes = SELECTOS_AUDIT_CONFIG_MAX;
+    if (buffer == NULL || length == NULL) return EFI_INVALID_PARAMETER;
+    *length = 0;
+    status = uefi_call_wrapper(BS->HandleProtocol, 3, imageHandle,
+                               &LoadedImageProtocol, (VOID **)&loadedImage);
+    if (EFI_ERROR(status) || loadedImage == NULL ||
+        loadedImage->DeviceHandle == NULL) return EFI_NOT_FOUND;
+    status = uefi_call_wrapper(BS->HandleProtocol, 3, loadedImage->DeviceHandle,
+                               &FileSystemProtocol, (VOID **)&fileSystem);
+    if (EFI_ERROR(status) || fileSystem == NULL) return EFI_NOT_FOUND;
+    status = uefi_call_wrapper(fileSystem->OpenVolume, 2, fileSystem, &root);
+    if (EFI_ERROR(status) || root == NULL) return status;
+    status = uefi_call_wrapper(root->Open, 5, root, &file,
+                               SELECTOS_AUDIT_CONFIG_PATH,
+                               EFI_FILE_MODE_READ, 0);
+    if (EFI_ERROR(status) || file == NULL) {
+        uefi_call_wrapper(root->Close, 1, root);
+        return EFI_NOT_FOUND;
+    }
+    status = uefi_call_wrapper(file->Read, 3, file, &bytes, buffer);
+    uefi_call_wrapper(file->Close, 1, file);
+    uefi_call_wrapper(root->Close, 1, root);
+    if (EFI_ERROR(status) || bytes == 0 || bytes >= SELECTOS_AUDIT_CONFIG_MAX)
+        return EFI_INVALID_PARAMETER;
+    *length = bytes;
+    return EFI_SUCCESS;
+}
+
+static BOOLEAN AuditWaitToken(SELECTOS_HTTP_PROTOCOL *http,
+                              EFI_EVENT event, UINTN timeoutMilliseconds) {
+    UINTN elapsed;
+    EFI_STATUS status;
+    for (elapsed = 0; elapsed < timeoutMilliseconds; elapsed += 50) {
+        status = uefi_call_wrapper(BS->CheckEvent, 1, event);
+        if (!EFI_ERROR(status)) return TRUE;
+        if (status != EFI_NOT_READY) return FALSE;
+        if (http != NULL && http->Poll != NULL) {
+            status = uefi_call_wrapper(http->Poll, 1, http);
+            if (EFI_ERROR(status) && status != EFI_NOT_READY &&
+                status != EFI_NOT_FOUND) {
+                /* A poll error is advisory; the token event remains authoritative. */
+            }
+        }
+        uefi_call_wrapper(BS->Stall, 1, 50000);
+    }
+    status = uefi_call_wrapper(BS->CheckEvent, 1, event);
+    return !EFI_ERROR(status);
+}
+
+static VOID AuditConnectNetworkControllers(VOID) {
+    EFI_HANDLE *handles = NULL;
+    UINTN count = 0, i;
+    EFI_STATUS status;
+    status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
+                               &SelectOSSimpleNetworkGuid, NULL, &count, &handles);
+    if (EFI_ERROR(status) || handles == NULL) return;
+    for (i = 0; i < count; ++i)
+        uefi_call_wrapper(BS->ConnectController, 4, handles[i], NULL, NULL, TRUE);
+    uefi_call_wrapper(BS->FreePool, 1, handles);
+}
+
+static VOID AuditFreeResponseBuffers(SELECTOS_HTTP_CONTEXT *context) {
+    if (context == NULL) return;
+    if (context->ResponseMessage.Headers != NULL) {
+        uefi_call_wrapper(BS->FreePool, 1, context->ResponseMessage.Headers);
+        context->ResponseMessage.Headers = NULL;
+    }
+    if (context->ResponseMessage.Body != NULL) {
+        uefi_call_wrapper(BS->FreePool, 1, context->ResponseMessage.Body);
+        context->ResponseMessage.Body = NULL;
+    }
+}
+
+static VOID AuditCloseEvent(EFI_EVENT *event) {
+    if (event != NULL && *event != NULL) {
+        uefi_call_wrapper(BS->CloseEvent, 1, *event);
+        *event = NULL;
+    }
+}
+
+/* A true return means the request token no longer references its context.
+ * If cancellation cannot prove quiescence within the bounded grace period,
+ * the caller deliberately leaves the child and request buffers allocated.
+ */
+static BOOLEAN AuditCancelAndQuiesce(SELECTOS_HTTP_CONTEXT *context,
+                                     BOOLEAN response) {
+    SELECTOS_HTTP_TOKEN *token;
+    EFI_EVENT event;
+    BOOLEAN *inFlight;
+    EFI_STATUS status;
+    if (context == NULL) return TRUE;
+    token = response ? &context->ResponseToken : &context->RequestToken;
+    event = response ? context->ResponseEvent : context->RequestEvent;
+    inFlight = response ? &context->ResponseInFlight : &context->RequestInFlight;
+    if (!*inFlight) return TRUE;
+    status = uefi_call_wrapper(context->Http->Cancel, 2, context->Http, token);
+    (void)status;
+    if (AuditWaitToken(context->Http, event, SELECTOS_HTTP_CANCEL_WAIT_MS)) {
+        *inFlight = FALSE;
+        return TRUE;
+    }
+    return FALSE;
+}
+
+static VOID AuditDestroyHttpContext(SELECTOS_HTTP_CONTEXT *context,
+                                    BOOLEAN destroyChild) {
+    if (context == NULL) return;
+    if (context->ResponseInFlight || context->RequestInFlight) return;
+    if (context->Http != NULL && context->Configured)
+        uefi_call_wrapper(context->Http->Configure, 2, context->Http, NULL);
+    if (destroyChild && context->Child != NULL &&
+        context->ServiceBinding != NULL &&
+        context->ServiceBinding->DestroyChild != NULL)
+        uefi_call_wrapper(context->ServiceBinding->DestroyChild, 2,
+                          context->ServiceBinding, context->Child);
+    AuditFreeResponseBuffers(context);
+    AuditCloseEvent(&context->RequestEvent);
+    AuditCloseEvent(&context->ResponseEvent);
+    if (context->Body != NULL)
+        uefi_call_wrapper(BS->FreePool, 1, context->Body);
+    uefi_call_wrapper(BS->FreePool, 1, context);
+}
+
+static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
+                                const CHAR8 *payload, UINTN payloadLength) {
+    EFI_HANDLE *serviceHandles = NULL;
+    UINTN serviceCount = 0, i;
+    EFI_STATUS status;
+    SELECTOS_HTTP_CONTEXT *context = NULL;
+    BOOLEAN configured = FALSE;
+    if (config == NULL || payload == NULL || payloadLength == 0 ||
+        payloadLength > SELECTOS_AUDIT_BODY_MAX) return EFI_INVALID_PARAMETER;
+
+    AuditConnectNetworkControllers();
+    status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
+                               &SelectOSHttpServiceBindingGuid, NULL,
+                               &serviceCount, &serviceHandles);
+    if (EFI_ERROR(status) || serviceHandles == NULL || serviceCount == 0)
+        return EFI_NOT_FOUND;
+
+    for (i = 0; i < serviceCount; ++i) {
+        SELECTOS_SERVICE_BINDING *binding = NULL;
+        EFI_HANDLE child = NULL;
+        SELECTOS_HTTP_PROTOCOL *http = NULL;
+        status = uefi_call_wrapper(BS->HandleProtocol, 3, serviceHandles[i],
+                                   &SelectOSHttpServiceBindingGuid,
+                                   (VOID **)&binding);
+        if (EFI_ERROR(status) || binding == NULL || binding->CreateChild == NULL ||
+            binding->DestroyChild == NULL) continue;
+        status = uefi_call_wrapper(binding->CreateChild, 2, binding, &child);
+        if (EFI_ERROR(status) || child == NULL) continue;
+        status = uefi_call_wrapper(BS->HandleProtocol, 3, child,
+                                   &SelectOSHttpProtocolGuid, (VOID **)&http);
+        if (EFI_ERROR(status) || http == NULL) {
+            uefi_call_wrapper(binding->DestroyChild, 2, binding, child);
+            continue;
+        }
+        context = NULL;
+        status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
+                                   sizeof(*context), (VOID **)&context);
+        if (EFI_ERROR(status) || context == NULL) {
+            uefi_call_wrapper(binding->DestroyChild, 2, binding, child);
+            break;
+        }
+        SetMem(context, sizeof(*context), 0);
+        context->ServiceBinding = binding;
+        context->Child = child;
+        context->Http = http;
+        status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
+                                   SELECTOS_AUDIT_BODY_MAX, &context->Body);
+        if (EFI_ERROR(status) || context->Body == NULL) {
+            AuditDestroyHttpContext(context, TRUE);
+            context = NULL;
+            break;
+        }
+        CopyMem(context->Body, (VOID *)payload, payloadLength);
+        context->BodyLength = payloadLength;
+        break;
+    }
+    uefi_call_wrapper(BS->FreePool, 1, serviceHandles);
+    if (context == NULL) return EFI_NOT_FOUND;
+
+    for (i = 0; config->url[i] != 0 && i + 1 < sizeof(context->Url) / sizeof(context->Url[0]); ++i)
+        context->Url[i] = (CHAR16)(UINT8)config->url[i];
+    if (config->url[i] != 0) {
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_INVALID_PARAMETER;
+    }
+    context->Url[i] = 0;
+    if (!AuditCopy(config->host, context->HostHeader, sizeof(context->HostHeader))) {
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_INVALID_PARAMETER;
+    }
+    if (!AuditEqual(config->port, "80")) {
+        UINTN hostLength = 0;
+        while (context->HostHeader[hostLength] != 0) ++hostLength;
+        if (hostLength + 1 + 5 >= sizeof(context->HostHeader)) {
+            AuditDestroyHttpContext(context, TRUE);
+            return EFI_INVALID_PARAMETER;
+        }
+        context->HostHeader[hostLength++] = ':';
+        for (i = 0; config->port[i] != 0; ++i)
+            context->HostHeader[hostLength++] = config->port[i];
+        context->HostHeader[hostLength] = 0;
+    }
+    if (!AuditCopy(config->token, context->TokenHeader,
+                   sizeof(context->TokenHeader))) {
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_INVALID_PARAMETER;
+    }
+
+    context->AccessPoint.UseDefaultAddress = TRUE;
+    context->HttpConfig.HttpVersion = SelectHttp11;
+    context->HttpConfig.TimeOutMillisec = SELECTOS_HTTP_TIMEOUT_MS;
+    context->HttpConfig.LocalAddressIsIPv6 = FALSE;
+    context->HttpConfig.AccessPoint.IPv4Node = &context->AccessPoint;
+    status = uefi_call_wrapper(context->Http->Configure, 2,
+                               context->Http, &context->HttpConfig);
+    if (EFI_ERROR(status)) {
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+    context->Configured = TRUE;
+
+    status = uefi_call_wrapper(BS->CreateEvent, 5, 0, TPL_APPLICATION,
+                               NULL, NULL, &context->RequestEvent);
+    if (EFI_ERROR(status)) {
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+    status = uefi_call_wrapper(BS->CreateEvent, 5, 0, TPL_APPLICATION,
+                               NULL, NULL, &context->ResponseEvent);
+    if (EFI_ERROR(status)) {
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+
+    context->Headers[0].FieldName = "Host";
+    context->Headers[0].FieldValue = context->HostHeader;
+    context->Headers[1].FieldName = "Content-Type";
+    context->Headers[1].FieldValue = "application/json";
+    context->Headers[2].FieldName = "X-SelectOS-Audit-Token";
+    context->Headers[2].FieldValue = context->TokenHeader;
+    context->RequestData.Method = SelectHttpPost;
+    context->RequestData.Url = context->Url;
+    context->RequestMessage.Data.Request = &context->RequestData;
+    context->RequestMessage.HeaderCount = 3;
+    context->RequestMessage.Headers = context->Headers;
+    context->RequestMessage.BodyLength = context->BodyLength;
+    context->RequestMessage.Body = context->Body;
+    context->RequestToken.Event = context->RequestEvent;
+    context->RequestToken.Status = EFI_NOT_READY;
+    context->RequestToken.Message = &context->RequestMessage;
+
+    status = uefi_call_wrapper(context->Http->Request, 2,
+                               context->Http, &context->RequestToken);
+    if (EFI_ERROR(status)) {
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+    context->RequestInFlight = TRUE;
+    if (!AuditWaitToken(context->Http, context->RequestEvent,
+                        SELECTOS_HTTP_TIMEOUT_MS)) {
+        if (!AuditCancelAndQuiesce(context, FALSE)) {
+            uefi_call_wrapper(BS->FreePool, 1, context->Body);
+            context->Body = NULL;
+            return EFI_TIMEOUT; /* Keep token/event/context/child alive for safety. */
+        }
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_TIMEOUT;
+    }
+    context->RequestInFlight = FALSE;
+    if (EFI_ERROR(context->RequestToken.Status)) {
+        status = context->RequestToken.Status;
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+
+    context->ResponseData.StatusCode = 0;
+    context->ResponseMessage.Data.Response = &context->ResponseData;
+    context->ResponseToken.Event = context->ResponseEvent;
+    context->ResponseToken.Status = EFI_NOT_READY;
+    context->ResponseToken.Message = &context->ResponseMessage;
+    status = uefi_call_wrapper(context->Http->Response, 2,
+                               context->Http, &context->ResponseToken);
+    if (EFI_ERROR(status)) {
+        AuditDestroyHttpContext(context, TRUE);
+        return status;
+    }
+    context->ResponseInFlight = TRUE;
+    if (!AuditWaitToken(context->Http, context->ResponseEvent,
+                        SELECTOS_HTTP_TIMEOUT_MS)) {
+        if (!AuditCancelAndQuiesce(context, TRUE)) {
+            uefi_call_wrapper(BS->FreePool, 1, context->Body);
+            context->Body = NULL;
+            return EFI_TIMEOUT; /* Retain the child until the response is quiescent. */
+        }
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_TIMEOUT;
+    }
+    context->ResponseInFlight = FALSE;
+    if (EFI_ERROR(context->ResponseToken.Status)) {
+        status = context->ResponseToken.Status;
+    } else if (context->ResponseData.StatusCode < 200 ||
+               context->ResponseData.StatusCode >= 300) {
+        status = EFI_PROTOCOL_ERROR;
+    } else {
+        status = EFI_SUCCESS;
+    }
+    AuditDestroyHttpContext(context, TRUE);
+    return status;
+}
+
+EFI_STATUS SelectOSNativeAudit(EFI_HANDLE imageHandle,
+                               const CHAR16 *selectedLabel,
+                               const CHAR16 *selectedPath) {
+    CHAR8 configText[SELECTOS_AUDIT_CONFIG_MAX];
+    CHAR8 *payload = NULL;
+    UINTN configLength = 0, payloadLength = 0;
+    SELECTOS_AUDIT_CONFIG config;
+    EFI_TIME time;
+    EFI_STATUS status;
+    status = AuditReadConfig(imageHandle, configText, &configLength);
+    if (EFI_ERROR(status)) return status;
+    if (!SelectOSAuditParseConfig(configText, configLength, &config))
+        return EFI_INVALID_PARAMETER;
+    if (ST == NULL || ST->RuntimeServices == NULL ||
+        ST->RuntimeServices->GetTime == NULL) return EFI_UNSUPPORTED;
+    status = uefi_call_wrapper(ST->RuntimeServices->GetTime, 2, &time, NULL);
+    if (EFI_ERROR(status) || !AuditValidTime(&time)) return EFI_UNSUPPORTED;
+    status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
+                               SELECTOS_AUDIT_BODY_MAX, (VOID **)&payload);
+    if (EFI_ERROR(status) || payload == NULL) return EFI_OUT_OF_RESOURCES;
+    if (!AuditBuildPayload(&config, &time, selectedLabel, selectedPath,
+                           payload, SELECTOS_AUDIT_BODY_MAX, &payloadLength)) {
+        uefi_call_wrapper(BS->FreePool, 1, payload);
+        return EFI_INVALID_PARAMETER;
+    }
+    status = AuditHttpPost(&config, payload, payloadLength);
+    uefi_call_wrapper(BS->FreePool, 1, payload);
+    return status;
 }
