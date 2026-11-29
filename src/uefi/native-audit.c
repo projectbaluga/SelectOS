@@ -33,7 +33,6 @@ typedef struct _SELECTOS_RNG_PROTOCOL SELECTOS_RNG_PROTOCOL;
 typedef EFI_STATUS (EFIAPI *SELECTOS_RNG_GET)(SELECTOS_RNG_PROTOCOL *,EFI_GUID *,UINTN,UINT8 *);
 struct _SELECTOS_RNG_PROTOCOL { SELECTOS_RNG_GET GetRNG; };
 static EFI_GUID SelectOSRngGuid={0x3152bca5,0xeade,0x433d,{0x86,0x2e,0xc0,0x1c,0xdc,0x29,0x1f,0x44}};
-static UINT32 AuditSequence;
 static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[64]) {
  UINTN n=0,i;UINT8 random[16];SELECTOS_RNG_PROTOCOL *rng=NULL;EFI_STATUS status;
  if(!t||!out)return FALSE;
@@ -44,10 +43,7 @@ static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[64]) {
  if(!EFI_ERROR(status)&&rng&&rng->GetRNG&&!EFI_ERROR(uefi_call_wrapper(rng->GetRNG,4,rng,NULL,sizeof(random),random))){
   static const CHAR8 hex[]="0123456789abcdef";
   for(i=0;i<sizeof(random);i++){out[n++]=hex[random[i]>>4];out[n++]=hex[random[i]&15];}
- } else {
-  UINT32 seq=++AuditSequence;UINT32 div=100000;
-  while(div){out[n++]=(CHAR8)('0'+(seq/div)%10);div/=10;}
- }
+ } else { return FALSE; }
  out[n]=0;return AuditId(out);
 }
 static BOOLEAN AuditLeap(UINTN y){return y%4==0&&(y%100!=0||y%400==0);}
@@ -55,7 +51,7 @@ static BOOLEAN AuditValidTime(const EFI_TIME *t) {
  static const UINT8 days[12]={31,28,31,30,31,30,31,31,30,31,30,31}; UINTN maxday;
  if(!t||t->Year<2020||t->Year>9999||t->Month<1||t->Month>12||t->Hour>23||t->Minute>59||t->Second>59||t->Nanosecond>999999999||t->Day<1)return FALSE;
  maxday=days[t->Month-1];if(t->Month==2&&AuditLeap(t->Year))maxday++;
- if(t->Day>maxday||(t->TimeZone!=2047&&(t->TimeZone < -1440||t->TimeZone>1440))||(t->Daylight&~3))return FALSE;
+ if(t->Day>maxday||t->TimeZone==2047||t->TimeZone < -1440||t->TimeZone>1440||(t->Daylight&~3))return FALSE;
  return TRUE;
 }
 /* Exported for the firmware entry point and the host regression harness. */
@@ -84,7 +80,7 @@ BOOLEAN SelectOSAuditBuildPayload(const SELECTOS_AUDIT_CONFIG *cfg,const EFI_TIM
  if(!cfg||!AuditValidTime(t)||!AuditGenerateId(t,id)||!out||!length||cap>SELECTOS_AUDIT_BODY_MAX||cap<512)return FALSE;
  ts[p++]=(CHAR8)('0'+(t->Year/1000)%10);ts[p++]=(CHAR8)('0'+(t->Year/100)%10);ts[p++]=(CHAR8)('0'+(t->Year/10)%10);ts[p++]=(CHAR8)('0'+t->Year%10);
  ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Month/10);ts[p++]=(CHAR8)('0'+t->Month%10);ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Day/10);ts[p++]=(CHAR8)('0'+t->Day%10);ts[p++]='T';ts[p++]=(CHAR8)('0'+t->Hour/10);ts[p++]=(CHAR8)('0'+t->Hour%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Minute/10);ts[p++]=(CHAR8)('0'+t->Minute%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Second/10);ts[p++]=(CHAR8)('0'+t->Second%10);
- tz=(t->TimeZone==2047)?0:t->TimeZone;
+ tz=t->TimeZone;
  if(tz==0)ts[p++]='Z';else{UINTN off=(UINTN)(tz<0?-tz:tz);ts[p++]=(tz<0)?'-':'+';ts[p++]=(CHAR8)('0'+(off/60)/10);ts[p++]=(CHAR8)('0'+(off/60)%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+(off%60)/10);ts[p++]=(CHAR8)('0'+(off%60)%10);}ts[p]=0;
  SetMem(out,cap,0);
 #define TXT(x) do{if(!AuditText(out,&n,cap,(x)))return FALSE;}while(0)
