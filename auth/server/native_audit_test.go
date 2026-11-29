@@ -19,6 +19,8 @@ func TestValidNativeAudit(t *testing.T) {
 		Firmware: "1.2.3",
 		BaseboardManufacturer: "Example Board OEM",
 		BaseboardProduct: "Example Board",
+		BiosVendor: "Example BIOS Vendor",
+		BiosVersion: "0.1",
 		BootMode: "UEFI",
 		CPUModel: "Example CPU",
 		CPUCores: 8,

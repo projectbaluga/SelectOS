@@ -20,6 +20,8 @@ type nativeAuditPayload struct {
 	Firmware       string            `json:"firmware_version"`
 	BaseboardManufacturer string `json:"baseboard_manufacturer"`
 	BaseboardProduct string `json:"baseboard_product"`
+	BiosVendor string `json:"bios_vendor"`
+	BiosVersion string `json:"bios_version"`
 	BootMode       string            `json:"boot_mode"`
 	CPUModel       string            `json:"cpu_model"`
 	CPUCores       int               `json:"cpu_cores"`
@@ -49,7 +51,7 @@ func validNativeAudit(in nativeAuditPayload) bool {
 		in.CPUCores < 0 || in.CPUCores > 4096 {
 		return false
 	}
-	for _, value := range []string{in.Manufacturer,in.Model,in.FirmwareVendor,in.Firmware,in.BaseboardManufacturer,in.BaseboardProduct,in.BootMode,in.CPUModel,in.SelectOS} {
+	for _, value := range []string{in.Manufacturer,in.Model,in.FirmwareVendor,in.Firmware,in.BaseboardManufacturer,in.BaseboardProduct,in.BiosVendor,in.BiosVersion,in.BootMode,in.CPUModel,in.SelectOS} {
 		if len(value) > 256 { return false }
 	}
 	return len(in.Disks) <= 128 && len(in.BootEntries) <= 64
@@ -105,7 +107,7 @@ func (s *Server) listNativeAudits(w http.ResponseWriter, r *http.Request, c clai
 		if rows.Scan(&id,&device,&collected,&received,&ip,&raw) != nil { continue }
 		var payload nativeAuditPayload
 		if json.Unmarshal(raw,&payload) != nil { continue }
-		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"baseboard_manufacturer":payload.BaseboardManufacturer,"baseboard_product":payload.BaseboardProduct,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries})
+		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"baseboard_manufacturer":payload.BaseboardManufacturer,"baseboard_product":payload.BaseboardProduct,"bios_vendor":payload.BiosVendor,"bios_version":payload.BiosVersion,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries})
 	}
 	if rows.Err() != nil { write(w,http.StatusInternalServerError,response{"error":"could not read native audits"}); return }
 	write(w,http.StatusOK,response{"audits":out})

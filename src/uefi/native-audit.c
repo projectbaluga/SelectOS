@@ -12,6 +12,12 @@
 #define AUDIT_CANCEL_GRACE_MS 2000U
 #define SMBIOS_TABLE_MAX (1024U * 1024U)
 
+static UINTN AsciiStrLen(const CHAR8 *s) { UINTN n=0; if(s)while(s[n])++n; return n; }
+static INTN AsciiStrCmp(const CHAR8 *a,const CHAR8 *b) { UINTN i=0; if(!a||!b)return a==b?0:(a?1:-1); while(a[i]&&a[i]==b[i])++i; return (INTN)((UINT8)a[i]-(UINT8)b[i]); }
+static INTN AsciiStrnCmp(const CHAR8 *a,const CHAR8 *b,UINTN n) { UINTN i; if(!a||!b)return a==b?0:(a?1:-1); for(i=0;i<n;++i){if(a[i]!=b[i]||!a[i]||!b[i])return (INTN)((UINT8)a[i]-(UINT8)b[i]);} return 0; }
+static CHAR8 *AsciiStrCpy(CHAR8 *dst,const CHAR8 *src) { UINTN i=0; if(!dst||!src)return dst; do{dst[i]=src[i];}while(src[i++]); return dst; }
+static CHAR8 *AsciiStrCat(CHAR8 *dst,const CHAR8 *src) { UINTN i=AsciiStrLen(dst),j=0; if(!dst||!src)return dst; do{dst[i+j]=src[j];}while(src[j++]); return dst; }
+
 typedef struct {
     CHAR8 host[16], port[6], device_id[AUDIT_DEVICE_MAX];
     CHAR8 token[AUDIT_TOKEN_MAX], url[96];
@@ -20,6 +26,7 @@ typedef struct {
 typedef struct {
     CHAR8 manufacturer[AUDIT_TEXT_MAX], model[AUDIT_TEXT_MAX];
     CHAR8 firmware_vendor[AUDIT_TEXT_MAX], firmware_version[AUDIT_TEXT_MAX];
+    CHAR8 bios_vendor[AUDIT_TEXT_MAX], bios_version[AUDIT_TEXT_MAX];
     CHAR8 board_manufacturer[AUDIT_TEXT_MAX], board_product[AUDIT_TEXT_MAX];
     CHAR8 boot_label[AUDIT_TEXT_MAX], boot_path[AUDIT_TEXT_MAX];
 } AUDIT_INVENTORY;
@@ -179,9 +186,8 @@ static VOID AuditParseSmbiosTable(const UINT8 *table, UINTN length, AUDIT_INVENT
         if(p+1>=length)return;
         end=p+2;
         if(type==0&&slen>=6) {
-            CHAR8 value[AUDIT_TEXT_MAX];
-            if(!inv->firmware_vendor[0]){AuditSmbiosString(s,slen,end-offset,s[4],value,sizeof(value));if(value[0])AsciiStrCpy(inv->firmware_vendor,value);}
-            if(!inv->firmware_version[0]){AuditSmbiosString(s,slen,end-offset,s[5],value,sizeof(value));if(value[0])AsciiStrCpy(inv->firmware_version,value);}
+            AuditSmbiosString(s,slen,end-offset,s[4],inv->bios_vendor,sizeof(inv->bios_vendor));
+            AuditSmbiosString(s,slen,end-offset,s[5],inv->bios_version,sizeof(inv->bios_version));
         } else if(type==1&&slen>=6) {
             AuditSmbiosString(s,slen,end-offset,s[4],inv->manufacturer,sizeof(inv->manufacturer));
             AuditSmbiosString(s,slen,end-offset,s[5],inv->model,sizeof(inv->model));
@@ -249,6 +255,7 @@ static BOOLEAN AuditBuildPayload(const AUDIT_CONFIG *cfg, const EFI_TIME *t,
     TXT("{\"device_id\":");JS(cfg->device_id);TXT(",\"audit_id\":");JS(id);TXT(",\"collected_at\":");JS(ts);
     TXT(",\"manufacturer\":");JS(inv->manufacturer);TXT(",\"model\":");JS(inv->model);
     TXT(",\"firmware_vendor\":");JS(inv->firmware_vendor);TXT(",\"firmware_version\":");JS(inv->firmware_version);
+    TXT(",\"bios_vendor\":");JS(inv->bios_vendor);TXT(",\"bios_version\":");JS(inv->bios_version);
     TXT(",\"baseboard_manufacturer\":");JS(inv->board_manufacturer);TXT(",\"baseboard_product\":");JS(inv->board_product);
     TXT(",\"boot_mode\":\"UEFI\",\"cpu_model\":\"\",\"cpu_cores\":0,\"memory_bytes\":0,\"selectos_version\":\"native-dev\",\"disks\":[],\"boot_entries\":[{\"label\":");
     JS(inv->boot_label);TXT(",\"path\":");JS(inv->boot_path);TXT("}]}");
@@ -256,7 +263,7 @@ static BOOLEAN AuditBuildPayload(const AUDIT_CONFIG *cfg, const EFI_TIME *t,
 #undef TXT
 #undef JS
 }
-static BOOLEAN AuditWait(EFI_HTTP_PROTOCOL *http, SELECTOS_HTTP_TOKEN *token,
+static BOOLEAN AuditWait(SELECTOS_HTTP_PROTOCOL *http, SELECTOS_HTTP_TOKEN *token,
                          EFI_EVENT timer, UINTN timeout_ms) {
     EFI_EVENT events[2]; UINTN index=0; EFI_STATUS st;
     events[0]=token->Event;events[1]=timer;
@@ -347,7 +354,7 @@ BOOLEAN SelectOSAuditRun(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, const CHAR8 *co
     AuditCollectSmbios(st,&inv);
     if(!inv.firmware_vendor[0])AsciiStrCpy(inv.firmware_vendor,"");
     if(!inv.firmware_version[0])AsciiStrCpy(inv.firmware_version,"");
-    status=uefi_call_wrapper(BS->GetTime,2,&now,NULL);
+    status=uefi_call_wrapper(st->RuntimeServices->GetTime,2,&now,NULL);
     if(EFI_ERROR(status)||!AuditValidTime(&now))return FALSE;
     status=uefi_call_wrapper(BS->AllocatePool,3,EfiBootServicesData,AUDIT_BODY_MAX,(VOID **)&body);
     if(EFI_ERROR(status)||!body)return FALSE;

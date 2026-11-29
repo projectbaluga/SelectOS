@@ -136,7 +136,9 @@ class Receiver(http.server.BaseHTTPRequestHandler):
             payload = json.loads(body.decode("utf-8"))
             if not payload.get("audit_id") or not payload.get("device_id"): raise AssertionError("empty audit payload")
             if scenario == "success" and (not payload.get("firmware_vendor") or not payload.get("boot_entries") or not payload["boot_entries"][0].get("label") or not payload["boot_entries"][0].get("path")): raise AssertionError("firmware/selected-entry inventory missing")
-            if scenario == "success" and payload.get("baseboard_manufacturer") != "SelectOS Test Board": raise AssertionError("SMBIOS baseboard data missing")
+            if scenario == "success" and (payload.get("baseboard_manufacturer") != "SelectOS Test Board" or payload.get("baseboard_product") != "SelectOS Test Board"): raise AssertionError("SMBIOS baseboard data missing")
+            if scenario == "success" and (payload.get("manufacturer") != "SelectOS Test OEM" or payload.get("model") != "SelectOS QEMU System"): raise AssertionError("SMBIOS system data missing")
+            if scenario == "success" and (payload.get("bios_vendor") != "SelectOS Test BIOS" or payload.get("bios_version") != "0.1"): raise AssertionError("SMBIOS BIOS data missing")
             captured["payload"] = payload
             received.set()
             if scenario == "timeout": time.sleep(12)
