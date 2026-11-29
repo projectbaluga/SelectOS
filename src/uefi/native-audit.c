@@ -107,6 +107,7 @@ static BOOLEAN AuditParseConfig(const CHAR8 *data, UINTN length, AUDIT_CONFIG *c
             seen|=1; AsciiStrCpy(endpoint,v); host=endpoint+7; slash=host;
             while (*slash&&*slash!='/') { if (*slash==':') { if(colon)return FALSE; colon=slash; } ++slash; }
             if (AsciiStrCmp(slash,"/v1/native/audits")) return FALSE;
+            *slash=0;
             if (colon) { *colon=0; if(!AuditPort(colon+1,cfg->port))return FALSE; }
             else AsciiStrCpy(cfg->port,"80");
             if (!AuditIPv4(host,cfg->host)) return FALSE;
