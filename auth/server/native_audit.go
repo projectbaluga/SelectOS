@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
-	"strings"
 	"time"
 )
 
@@ -96,4 +95,3 @@ func (s *Server) listNativeAudits(w http.ResponseWriter, r *http.Request, c clai
 	write(w,http.StatusOK,response{"audits":out})
 }
 
-var _ = strings.TrimSpace
