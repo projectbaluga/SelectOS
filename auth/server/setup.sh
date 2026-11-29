@@ -43,9 +43,14 @@ EOF
   printf 'The password is not shown again by this script.\n\n'
 else
   chmod 600 "$ENV_FILE"
-  for key in SELECTOS_DB_PASSWORD SELECTOS_AUTH_TOKEN_KEY SELECTOS_ADMIN_PASSWORD SELECTOS_DEVICE_ENROLLMENT_TOKEN SELECTOS_NATIVE_AUDIT_TOKEN; do
+  for key in SELECTOS_DB_PASSWORD SELECTOS_AUTH_TOKEN_KEY SELECTOS_ADMIN_PASSWORD SELECTOS_DEVICE_ENROLLMENT_TOKEN; do
     grep -Eq "^$key=.+$" "$ENV_FILE" || die "$key is missing or empty in .env."
   done
+  if ! grep -Eq "^SELECTOS_NATIVE_AUDIT_TOKEN=.+$" "$ENV_FILE"; then
+    printf "SELECTOS_NATIVE_AUDIT_TOKEN=%s\\n" "$(openssl rand -hex 32)" >> "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    printf "Added a separate Native audit upload token to the existing .env.\\n"
+  fi
 fi
 
 if [[ -n "$EXISTING_VOLUME" ]]; then
