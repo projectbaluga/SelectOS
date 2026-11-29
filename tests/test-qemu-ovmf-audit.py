@@ -37,12 +37,13 @@ class AuditHandler(BaseHTTPRequestHandler):
         if self.server.response_delay:
             time.sleep(self.server.response_delay)
         try:
+            response_body = b'{"accepted":true,"duplicate":false}'
             self.send_response(202)
             self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", "29")
+            self.send_header("Content-Length", str(len(response_body)))
             self.send_connection_close = True
             self.end_headers()
-            self.wfile.write(b'{"accepted":true,"duplicate":false}')
+            self.wfile.write(response_body)
         except (BrokenPipeError, ConnectionResetError):
             # The timeout scenario intentionally cancels the UEFI response.
             pass
@@ -219,7 +220,7 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     )
     run(["mcopy", "-i", str(image), str(bootstrap_grub), "::/EFI/BOOT/BOOTX64.EFI"])
     run(["mcopy", "-i", str(image), str(grub_cfg), "::/EFI/BOOT/grub.cfg"])
-    run(["mcopy", "-i", str(grub_cfg and image), str(grub_cfg), "::/EFI/ubuntu/grub.cfg"])
+    run(["mcopy", "-i", str(image), str(grub_cfg), "::/EFI/ubuntu/grub.cfg"])
     run(["mcopy", "-i", str(image), str(grub_cfg), "::/boot/grub/grub.cfg"])
     run(["mcopy", "-i", str(image), str(manager), "::/EFI/SelectOS/selectos.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/ubuntu/grubx64.efi"])
