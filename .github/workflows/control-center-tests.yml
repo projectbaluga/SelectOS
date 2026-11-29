@@ -29,5 +29,7 @@ jobs:
       - name: Vet Control Center API
         working-directory: auth/server
         run: go vet ./...
+      - name: Check setup script syntax
+        run: bash -n auth/server/setup.sh
       - name: Check dashboard JavaScript syntax
         run: node --check auth/server/dashboard/app.js
