@@ -1,0 +1,30 @@
+name: Control Center tests
+on:
+  pull_request:
+    paths:
+      - "auth/server/**"
+      - ".github/workflows/control-center-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "auth/server/**"
+      - ".github/workflows/control-center-tests.yml"
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23.x"
+          cache-dependency-path: auth/server/go.sum
+      - name: Test Control Center API
+        working-directory: auth/server
+        run: go test ./...
+      - name: Vet Control Center API
+        working-directory: auth/server
+        run: go vet ./...
+      - name: Check dashboard JavaScript syntax
+        run: node --check auth/server/dashboard/app.js
