@@ -1,6 +1,5 @@
 #include <efi.h>
 #include <efilib.h>
-#include <efiprot.h>
 #include "native-audit.h"
 #include "native-audit-http.h"
 
