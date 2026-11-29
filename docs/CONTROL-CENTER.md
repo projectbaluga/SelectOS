@@ -39,7 +39,10 @@ The default `SELECTOS_BIND_IP` is `127.0.0.1`, intended for a TLS reverse proxy.
 
 For a small isolated test LAN only, `SELECTOS_BIND_IP` may be set to the Debian server's LAN IP and the dashboard opened at `http://SERVER-LAN-IP:8088/dashboard/`. HTTP exposes credentials and bearer tokens to anyone able to observe the LAN; do not use this mode on shared/untrusted networks.
 
-## Enroll Linux PCs
+## Legacy Linux heartbeat agent (not part of Native audit)
+
+> **Important:** This is an older, optional Linux-only agent workflow. Do not install it as part of SelectOS Native. The Native milestone performs one audit during SelectOS startup and sends it directly to the local Control Center; it does not install an agent in Windows or Linux and does not send periodic heartbeats. The Native audit-receive endpoint and boot-time sender are not implemented yet.
+
 
 1. Install Go 1.23+ on a build machine, then build auth/agent:
 
@@ -61,7 +64,7 @@ For a small isolated test LAN only, `SELECTOS_BIND_IP` may be set to the Debian 
 
 The agent enrolls on first run and writes its device token to /var/lib/selectos-agent/credentials.json with restrictive permissions. Remove SELECTOS_ENROLLMENT_TOKEN from the service environment after enrollment if you want to reduce secret exposure; the current agent only reads it when no stored device token exists.
 
-The dashboard marks a device online when its last heartbeat is less than two minutes old. Devices do not appear until the agent is installed and can reach the server.
+The legacy agent dashboard marks a device online when its last heartbeat is less than two minutes old. This online/heartbeat status is not the status model for the Native one-time audit.
 
 ## Backups and restore
 
