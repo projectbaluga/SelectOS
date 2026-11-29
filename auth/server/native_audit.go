@@ -10,6 +10,32 @@ import (
 	"time"
 )
 
+type nativeAuditSmbiosType0 struct {
+	Vendor      string `json:"vendor"`
+	Version     string `json:"version"`
+	ReleaseDate string `json:"release_date"`
+}
+
+type nativeAuditSmbiosType1 struct {
+	Manufacturer string `json:"manufacturer"`
+	Product      string `json:"product"`
+	Version      string `json:"version"`
+	Serial       string `json:"serial"`
+}
+
+type nativeAuditSmbiosType2 struct {
+	Manufacturer string `json:"manufacturer"`
+	Product      string `json:"product"`
+	Version      string `json:"version"`
+	Serial       string `json:"serial"`
+}
+
+type nativeAuditSmbios struct {
+	Type0 nativeAuditSmbiosType0 `json:"type0"`
+	Type1 nativeAuditSmbiosType1 `json:"type1"`
+	Type2 nativeAuditSmbiosType2 `json:"type2"`
+}
+
 type nativeAuditPayload struct {
 	DeviceID       string            `json:"device_id"`
 	AuditID        string            `json:"audit_id"`
@@ -25,6 +51,7 @@ type nativeAuditPayload struct {
 	SelectOS       string            `json:"selectos_version"`
 	Disks          []json.RawMessage `json:"disks"`
 	BootEntries    []json.RawMessage `json:"boot_entries"`
+	SMBIOS         nativeAuditSmbios  `json:"smbios"`
 }
 
 func migrateNativeAudits(db *sql.DB) error {
@@ -47,7 +74,15 @@ func validNativeAudit(in nativeAuditPayload) bool {
 		in.CPUCores < 0 || in.CPUCores > 4096 {
 		return false
 	}
-	for _, value := range []string{in.Manufacturer,in.Model,in.FirmwareVendor,in.Firmware,in.BootMode,in.CPUModel,in.SelectOS} {
+	for _, value := range []string{
+		in.Manufacturer, in.Model, in.FirmwareVendor, in.Firmware,
+		in.BootMode, in.CPUModel, in.SelectOS,
+		in.SMBIOS.Type0.Vendor, in.SMBIOS.Type0.Version, in.SMBIOS.Type0.ReleaseDate,
+		in.SMBIOS.Type1.Manufacturer, in.SMBIOS.Type1.Product,
+		in.SMBIOS.Type1.Version, in.SMBIOS.Type1.Serial,
+		in.SMBIOS.Type2.Manufacturer, in.SMBIOS.Type2.Product,
+		in.SMBIOS.Type2.Version, in.SMBIOS.Type2.Serial,
+	} {
 		if len(value) > 256 { return false }
 	}
 	return len(in.Disks) <= 128 && len(in.BootEntries) <= 64
@@ -103,7 +138,7 @@ func (s *Server) listNativeAudits(w http.ResponseWriter, r *http.Request, c clai
 		if rows.Scan(&id,&device,&collected,&received,&ip,&raw) != nil { continue }
 		var payload nativeAuditPayload
 		if json.Unmarshal(raw,&payload) != nil { continue }
-		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries})
+		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries,"smbios":payload.SMBIOS})
 	}
 	if rows.Err() != nil { write(w,http.StatusInternalServerError,response{"error":"could not read native audits"}); return }
 	write(w,http.StatusOK,response{"audits":out})
