@@ -16,6 +16,9 @@ ENTRIES="$WORK/entries"
 COUNT=0
 
 say() { printf '[SelectOS] %s\n' "$*"; }
+normalize_guid() {
+  printf '%s' "$1" | /bin/tr 'A-F' 'a-f' | /bin/tr -d '{}\r\n'
+}
 cleanup() {
   # Every mount target is unmounted immediately after inspection. This is a
   # final best-effort guard for an interrupted scan.
@@ -44,20 +47,59 @@ for node in "$SYS_BLOCK"/*; do
   name=${node##*/}
   case "$name" in loop*|ram*) continue ;; esac
   device="$DEV_ROOT/$name"
-  [ -b "$device" ] || [ -e "$device" ] || continue
+  if [ ! -b "$device" ] && [ ! -e "$device" ]; then
+    say "Skipping $name: sysfs partition exists but device node $device is missing."
+    continue
+  fi
 
-  guid=$("$BLKID" -s PART_ENTRY_TYPE -o value "$device" 2>/dev/null | /bin/tr 'A-F' 'a-f' | /bin/tr -d '{}')
-  [ "$guid" = "$ESP_GUID" ] || continue
-  uuid=$("$BLKID" -s PARTUUID -o value "$device" 2>/dev/null | /bin/tr -d '\r\n')
+  # Linux exports GPT partition type directly in the partition's uevent.
+  # Prefer this kernel-provided value; use low-level blkid probing as fallback.
+  raw_guid=""
+  if [ -r "$node/uevent" ]; then
+    while IFS='=' read -r key value; do
+      if [ "$key" = PARTTYPE ]; then
+        raw_guid=$value
+        break
+      fi
+    done < "$node/uevent"
+  fi
+  guid=$(normalize_guid "$raw_guid")
+  if [ -z "$guid" ]; then
+    if probe_output=$("$BLKID" -p -s PART_ENTRY_TYPE -o value "$device" 2>&1); then
+      guid=$(normalize_guid "$probe_output")
+      [ -n "$guid" ] || say "Partition $device: blkid -p returned no PART_ENTRY_TYPE."
+    else
+      say "Partition $device: sysfs PARTTYPE unavailable and blkid -p failed: ${probe_output:-no diagnostic output}."
+    fi
+  fi
+  if [ "$guid" != "$ESP_GUID" ]; then
+    say "Skipping $device: not a recognized GPT EFI System Partition (PARTTYPE=${guid:-unknown})."
+    continue
+  fi
+  say "Recognized EFI System Partition: $device"
+  uuid_output=""
+  if uuid_output=$("$BLKID" -s PARTUUID -o value "$device" 2>/dev/null); then
+    uuid=$(printf '%s' "$uuid_output" | /bin/tr -d '\r\n')
+  else
+    uuid=""
+    say "Partition $device: PARTUUID unavailable; continuing without it."
+  fi
   target="$WORK/$name"
-  mkdir -p "$target" || continue
+  if ! mkdir -p "$target"; then
+    say "Partition $device: cannot create temporary mount directory $target."
+    continue
+  fi
 
   # ESPs are only ever mounted read-only, without device execution or suid.
-  if ! "$MOUNT" -t vfat -o ro,nosuid,nodev,noexec "$device" "$target" >/dev/null 2>&1; then
+  if mount_output=$("$MOUNT" -t vfat -o ro,nosuid,nodev,noexec "$device" "$target" 2>&1); then
+    :
+  else
+    say "Partition $device: read-only FAT mount failed: ${mount_output:-no diagnostic output}."
     rmdir "$target" 2>/dev/null || true
     continue
   fi
 
+  loader_found=0
   for loader in \
     EFI/Microsoft/Boot/bootmgfw.efi \
     EFI/Boot/bootx64.efi \
@@ -73,10 +115,14 @@ for node in "$SYS_BLOCK"/*; do
   do
     if [ -f "$target/$loader" ]; then
       printf '%s|%s|%s\n' "$device" "$uuid" "$loader" >> "$ENTRIES"
+      loader_found=1
     fi
   done
+  [ "$loader_found" -eq 1 ] || say "Partition $device: mounted successfully, but no allowlisted EFI loader was found."
 
-  "$UMOUNT" "$target" 2>/dev/null || true
+  if ! "$UMOUNT" "$target" 2>/dev/null; then
+    say "WARNING: could not unmount $target after inspection."
+  fi
   rmdir "$target" 2>/dev/null || true
 done
 
