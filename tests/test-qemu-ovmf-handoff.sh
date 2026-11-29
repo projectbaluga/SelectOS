@@ -56,7 +56,7 @@ build_efi() {
 gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol -I"$ROOT/src/uefi" \
   -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
   -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \
-  -DEFI_FUNCTION_WRAPPER -c "$ROOT/src/uefi/native-audit.c" -o "$WORK/native-audit.o"
+  -DEFI_FUNCTION_WRAPPER -DSELECTOS_QEMU_TEST_DIAGNOSTICS -c "$ROOT/src/uefi/native-audit.c" -o "$WORK/native-audit.o"
 build_efi "$ROOT/src/uefi/boot-manager.c" "$WORK/selectos.efi" boot-manager
 build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64.efi" handoff-child
 

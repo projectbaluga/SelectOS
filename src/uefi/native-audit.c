@@ -11,6 +11,12 @@
 #define AUDIT_HTTP_TIMEOUT_MS 5000U
 #define AUDIT_CANCEL_GRACE_MS 2000U
 #define SMBIOS_TABLE_MAX (1024U * 1024U)
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+static EFI_SYSTEM_TABLE *AuditDiagTable;
+static VOID AuditDiag(const CHAR16 *marker) { if(AuditDiagTable&&AuditDiagTable->ConOut) (void)uefi_call_wrapper(AuditDiagTable->ConOut->OutputString,2,AuditDiagTable->ConOut,(CHAR16 *)marker); }
+#else
+#define AuditDiag(marker) ((void)0)
+#endif
 
 static UINTN AsciiStrLen(const CHAR8 *s) { UINTN n=0; if(s)while(s[n])++n; return n; }
 static INTN AsciiStrCmp(const CHAR8 *a,const CHAR8 *b) { UINTN i=0; if(!a||!b)return a==b?0:(a?1:-1); while(a[i]&&a[i]==b[i])++i; return (INTN)((UINT8)a[i]-(UINT8)b[i]); }
@@ -137,8 +143,9 @@ static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[64]) {
     out[n++]='-'; DIGIT(t->Month/10); DIGIT(t->Month%10); DIGIT(t->Day/10); DIGIT(t->Day%10); out[n++]='-';
 #undef DIGIT
     st=uefi_call_wrapper(BS->LocateProtocol,3,&AuditRngGuid,NULL,(VOID **)&rng);
-    if(EFI_ERROR(st)||!rng||!rng->GetRNG||
-       EFI_ERROR(uefi_call_wrapper(rng->GetRNG,4,rng,NULL,sizeof(random),random))) return FALSE;
+    if(EFI_ERROR(st)||!rng||!rng->GetRNG){AuditDiag(L"SELECTOS_AUDIT_RNG_PROTOCOL_MISSING\\r\\n");return FALSE;}
+    if(EFI_ERROR(uefi_call_wrapper(rng->GetRNG,4,rng,NULL,sizeof(random),random))){AuditDiag(L"SELECTOS_AUDIT_RNG_GET_FAILED\\r\\n");return FALSE;}
+    AuditDiag(L"SELECTOS_AUDIT_RNG_OK\\r\\n");
     for(i=0;i<sizeof(random);++i){out[n++]=hex[random[i]>>4];out[n++]=hex[random[i]&15];}
     out[n]=0; return AuditIdValid(out);
 }
@@ -290,7 +297,8 @@ static BOOLEAN AuditHttpSend(const AUDIT_CONFIG *cfg, const CHAR8 *body, UINTN b
     UINTN u=0;
     SetMem(&response_message,sizeof(response_message),0);
     st=uefi_call_wrapper(BS->LocateHandleBuffer,5,ByProtocol,&AuditHttpServiceGuid,NULL,&count,&handles);
-    if(EFI_ERROR(st)||!handles||!count)return FALSE;
+    if(EFI_ERROR(st)||!handles||!count){AuditDiag(L"SELECTOS_AUDIT_HTTP_SERVICE_MISSING\\r\\n");return FALSE;}
+    AuditDiag(L"SELECTOS_AUDIT_HTTP_SERVICE_FOUND\\r\\n");
     for(i=0;i<count;++i){
         binding=NULL;child=NULL;
         st=uefi_call_wrapper(BS->HandleProtocol,3,handles[i],&AuditHttpServiceGuid,(VOID **)&binding);
@@ -298,6 +306,7 @@ static BOOLEAN AuditHttpSend(const AUDIT_CONFIG *cfg, const CHAR8 *body, UINTN b
         st=uefi_call_wrapper(binding->CreateChild,2,binding,&child);
         if(EFI_ERROR(st)||!child)continue;
         created=TRUE;
+        AuditDiag(L"SELECTOS_AUDIT_HTTP_CHILD_CREATED\\r\\n");
         st=uefi_call_wrapper(BS->HandleProtocol,3,child,&AuditHttpGuid,(VOID **)&http);
         if(EFI_ERROR(st)||!http)goto cleanup;
         SetMem(&access,sizeof(access),0);access.UseDefaultAddress=TRUE;
@@ -306,6 +315,7 @@ static BOOLEAN AuditHttpSend(const AUDIT_CONFIG *cfg, const CHAR8 *body, UINTN b
         st=uefi_call_wrapper(http->Configure,2,http,&config);
         if(EFI_ERROR(st))goto cleanup;
         configured=TRUE;
+        AuditDiag(L"SELECTOS_AUDIT_HTTP_CONFIGURED\\r\\n");
         break;
     }
     if(!created||!http)goto cleanup;
@@ -325,12 +335,16 @@ static BOOLEAN AuditHttpSend(const AUDIT_CONFIG *cfg, const CHAR8 *body, UINTN b
     request_message.HeaderCount=4;request_message.Headers=headers;request_message.BodyLength=body_len;request_message.Body=(VOID *)body;
     SetMem(&request_token,sizeof(request_token),0);request_token.Event=done;request_token.Message=&request_message;
     st=uefi_call_wrapper(http->Request,2,http,&request_token);
-    if(EFI_ERROR(st)||!AuditWait(http,&request_token,timer,AUDIT_HTTP_TIMEOUT_MS))goto cleanup;
+    if(EFI_ERROR(st)){AuditDiag(L"SELECTOS_AUDIT_HTTP_REQUEST_CALL_FAILED\\r\\n");goto cleanup;}
+    if(!AuditWait(http,&request_token,timer,AUDIT_HTTP_TIMEOUT_MS)){AuditDiag(L"SELECTOS_AUDIT_HTTP_REQUEST_WAIT_FAILED\\r\\n");goto cleanup;}
+    AuditDiag(L"SELECTOS_AUDIT_HTTP_REQUEST_DONE\\r\\n");
     SetMem(&response_data,sizeof(response_data),0);
     SetMem(&response_message,sizeof(response_message),0);response_message.Data.Response=&response_data;
     SetMem(&response_token,sizeof(response_token),0);response_token.Event=done;response_token.Message=&response_message;
     st=uefi_call_wrapper(http->Response,2,http,&response_token);
-    if(EFI_ERROR(st)||!AuditWait(http,&response_token,timer,AUDIT_HTTP_TIMEOUT_MS))goto cleanup;
+    if(EFI_ERROR(st)){AuditDiag(L"SELECTOS_AUDIT_HTTP_RESPONSE_CALL_FAILED\\r\\n");goto cleanup;}
+    if(!AuditWait(http,&response_token,timer,AUDIT_HTTP_TIMEOUT_MS)){AuditDiag(L"SELECTOS_AUDIT_HTTP_RESPONSE_WAIT_FAILED\\r\\n");goto cleanup;}
+    AuditDiag(L"SELECTOS_AUDIT_HTTP_RESPONSE_DONE\\r\\n");
     ok=response_data.StatusCode>=200&&response_data.StatusCode<300;
 cleanup:
     if(configured)(void)uefi_call_wrapper(http->Configure,2,http,NULL);
@@ -346,7 +360,13 @@ BOOLEAN SelectOSAuditRun(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, const CHAR8 *co
                          UINTN config_len, const CHAR16 *label, const CHAR16 *path) {
     AUDIT_CONFIG cfg;AUDIT_INVENTORY inv;EFI_TIME now;CHAR8 *body=NULL;UINTN body_len=0;
     EFI_STATUS status;BOOLEAN ok=FALSE;
-    if(!image||!st||!config_data||!AuditParseConfig(config_data,config_len,&cfg))return FALSE;
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+    AuditDiagTable=st;
+#endif
+    AuditDiag(L"SELECTOS_AUDIT_ENTER\\r\\n");
+    if(!image||!st||!config_data){AuditDiag(L"SELECTOS_AUDIT_BAD_ARGUMENT\\r\\n");return FALSE;}
+    if(!AuditParseConfig(config_data,config_len,&cfg)){AuditDiag(L"SELECTOS_AUDIT_CONFIG_INVALID\\r\\n");return FALSE;}
+    AuditDiag(L"SELECTOS_AUDIT_CONFIG_VALID\\r\\n");
     SetMem(&inv,sizeof(inv),0);
     AuditFrom16(st->FirmwareVendor,inv.firmware_vendor,sizeof(inv.firmware_vendor));
     if(st->FirmwareRevision){CHAR8 major[16],minor[16];AuditNumber((st->FirmwareRevision>>16)&0xffff,major,sizeof(major));AuditNumber(st->FirmwareRevision&0xffff,minor,sizeof(minor));AsciiStrCpy(inv.firmware_version,major);AsciiStrCat(inv.firmware_version,".");AsciiStrCat(inv.firmware_version,minor);}
@@ -354,12 +374,17 @@ BOOLEAN SelectOSAuditRun(EFI_HANDLE image, EFI_SYSTEM_TABLE *st, const CHAR8 *co
     AuditCollectSmbios(st,&inv);
     if(!inv.firmware_vendor[0])AsciiStrCpy(inv.firmware_vendor,"");
     if(!inv.firmware_version[0])AsciiStrCpy(inv.firmware_version,"");
+    if(!st->RuntimeServices||!st->RuntimeServices->GetTime){AuditDiag(L"SELECTOS_AUDIT_RUNTIME_SERVICES_MISSING\\r\\n");return FALSE;}
     status=uefi_call_wrapper(st->RuntimeServices->GetTime,2,&now,NULL);
-    if(EFI_ERROR(status)||!AuditValidTime(&now))return FALSE;
+    if(EFI_ERROR(status)){AuditDiag(L"SELECTOS_AUDIT_GET_TIME_FAILED\\r\\n");return FALSE;}
+    if(!AuditValidTime(&now)){AuditDiag(L"SELECTOS_AUDIT_TIME_INVALID\\r\\n");return FALSE;}
+    AuditDiag(L"SELECTOS_AUDIT_TIME_VALID\\r\\n");
     status=uefi_call_wrapper(BS->AllocatePool,3,EfiBootServicesData,AUDIT_BODY_MAX,(VOID **)&body);
-    if(EFI_ERROR(status)||!body)return FALSE;
-    if(AuditBuildPayload(&cfg,&now,&inv,body,AUDIT_BODY_MAX,&body_len))
+    if(EFI_ERROR(status)||!body){AuditDiag(L"SELECTOS_AUDIT_ALLOC_FAILED\\r\\n");return FALSE;}
+    if(AuditBuildPayload(&cfg,&now,&inv,body,AUDIT_BODY_MAX,&body_len)) {
+        AuditDiag(L"SELECTOS_AUDIT_PAYLOAD_BUILT\\r\\n");
         ok=AuditHttpSend(&cfg,body,body_len);
+    } else AuditDiag(L"SELECTOS_AUDIT_PAYLOAD_BUILD_FAILED\\r\\n");
     (void)uefi_call_wrapper(BS->FreePool,1,body);
     return ok;
 }
