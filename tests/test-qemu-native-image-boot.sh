@@ -8,6 +8,15 @@ for cmd in qemu-system-x86_64 mcopy cp python3; do
   command -v "$cmd" >/dev/null 2>&1 || { echo "ERROR: missing Native QEMU test dependency: $cmd" >&2; exit 1; }
 done
 [[ -s "$IMAGE" ]] || { echo "ERROR: Native image not found: $IMAGE" >&2; exit 1; }
+# QEMU is deliberately launched as the unprivileged CI user. Check every
+# parent directory as well as the file so ownership failures are actionable.
+image_dir="$(dirname "$(realpath -m "$IMAGE")")"
+check_dir="$image_dir"
+while [[ "$check_dir" != "/" ]]; do
+  [[ -x "$check_dir" ]] || { echo "ERROR: QEMU cannot traverse image directory: $check_dir" >&2; exit 1; }
+  check_dir="$(dirname "$check_dir")"
+done
+[[ -r "$IMAGE" ]] || { echo "ERROR: QEMU user cannot read Native image: $IMAGE" >&2; exit 1; }
 OVMF_CODE="${SELECTOS_OVMF_CODE:-}"
 OVMF_VARS="${SELECTOS_OVMF_VARS:-}"
 if [[ -z "$OVMF_CODE" || -z "$OVMF_VARS" ]]; then
