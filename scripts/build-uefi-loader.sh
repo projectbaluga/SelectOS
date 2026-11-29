@@ -26,9 +26,9 @@ gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \
   -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
   -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \
   -DEFI_FUNCTION_WRAPPER -c "$SRC" -o "$WORK/boot-manager.o"
-gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol -I"$ROOT/src/uefi" \\
-  -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \\
-  -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \\
+gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol -I"$ROOT/src/uefi" \
+  -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
+  -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \
   -DEFI_FUNCTION_WRAPPER -c "$ROOT/src/uefi/native-audit.c" -o "$WORK/native-audit.o"
 ld -nostdlib -znocombreloc -T "$LDS" -shared -Bsymbolic \
   "$CRT" "$WORK/boot-manager.o" "$WORK/native-audit.o" -L"$LIBDIR" -lefi -lgnuefi -o "$WORK/boot-manager.so"
