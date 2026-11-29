@@ -16,7 +16,6 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 TOKEN = "a" * 64
 DEVICE_ID = "selectos-ovmf-001"
-TIMEOUT_MS = 5000
 
 
 class AuditHandler(BaseHTTPRequestHandler):
@@ -41,7 +40,7 @@ class AuditHandler(BaseHTTPRequestHandler):
             self.send_response(202)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(response_body)))
-            self.send_connection_close = True
+            self.send_header("Connection", "close")
             self.end_headers()
             self.wfile.write(response_body)
         except (BrokenPipeError, ConnectionResetError):
