@@ -6,6 +6,12 @@ Lightweight UEFI multi-boot selector transitioning from the bundled legacy Gate/
 
 > **Legacy limitation:** the compatibility image still uses the prebuilt Gate/Gbox initramfs from `gate-test.img.gz`, including its old login/UI behavior. Its complete source and reproducible build recipe are not available, so that image is not the login-free release. See [the migration plan](docs/NO-LOGIN-MIGRATION.md).
 
+## Native first milestone
+
+The initial Native product scope is intentionally small: once per SelectOS startup, collect a basic PC/boot audit, send it to a locally deployed Control Center over the LAN, then continue to the selected existing OS. No in-OS agent, periodic heartbeat, continuous monitoring, hypervisor, cloud service, or internet dependency is part of this milestone. The audit must not block boot if the local Control Center is unavailable.
+
+See [Native local one-time audit scope](docs/NATIVE-LOCAL-AUDIT-SCOPE.md) for the exact target and current implementation gaps.
+
 ## Boot components
 
 | Component | Current state |
@@ -36,7 +42,7 @@ The default UKIs and SelectOS manager are unsigned. The optional signing helper 
 
 ## Control Center
 
-The LAN-only SelectOS Control Center is separate from boot and local OS selection. It does not add a boot login requirement. See [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md).
+The LAN-only SelectOS Control Center is separate from boot and local OS selection. It does not add a boot login requirement. The existing Linux heartbeat agent is a separate legacy capability and is not part of the Native one-time audit flow. See [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md).
 
 ## Runtime migration and release status
 
