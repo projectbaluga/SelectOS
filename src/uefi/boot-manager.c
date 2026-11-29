@@ -649,9 +649,9 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
                                               Entries[Selection - 1].Path);
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
             if (EFI_ERROR(AuditStatus)) {
-                LocalPrint(L"SELECTOS_AUDIT_FAIL_OPEN status=%r\\r\\n", AuditStatus);
+                LocalPrint(L"SELECTOS_AUDIT_FAIL_OPEN status=%r\r\n", AuditStatus);
             } else {
-                LocalPrint(L"SELECTOS_AUDIT_POST_ACCEPTED\\r\\n");
+                LocalPrint(L"SELECTOS_AUDIT_POST_ACCEPTED\r\n");
             }
 #endif
         }
