@@ -153,6 +153,9 @@ jobs:
       - name: Run UEFI manager child-loader handoff test
         run: bash tests/test-qemu-ovmf-handoff.sh
 
+      - name: Run Native UEFI audit POST and fail-open tests
+        run: python3 tests/test-qemu-ovmf-audit.py
+
       - name: Extract legacy compatibility assets
         shell: bash
         run: |
