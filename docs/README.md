@@ -1,25 +1,28 @@
-# Documentation
+# SelectOS Documentation
 
-## Current architecture
+This documentation distinguishes the intended SelectOS product from the current experimental implementation.
 
-1. **UEFI firmware** loads `EFI/BOOT/BOOTX64.EFI` (or `grubx64.efi`).
-2. `EFI/BOOT/grub.cfg` searches for `/gate.marker` and loads `/boot/grub/grub.cfg`.
-3. GRUB boots the Linux kernel and initramfs (`/boot/select.img`) with `rdinit=/init`.
-4. The current initramfs is a prebuilt legacy Gate/Gbox runtime. It detects operating systems and presents its selector UI. Its complete source and build recipe are not in this repository.
-5. The current image builder copies the prebuilt runtime; it does not compile or modify its login/UI behavior.
+## Start here
+- [Product Vision](PRODUCT-VISION.md): goals, user experience, scope, and success criteria.
+- [Target Architecture](ARCHITECTURE.md): firmware startup, OS selection, agentless monitoring, offline behavior, and Control Center.
+- [Native Runtime Status](NATIVE-RUNTIME-STATUS.md): implemented foundations and missing capabilities.
+- [Control Center](CONTROL-CENTER.md): current prototype versus target responsibilities.
 
-## Authentication status
+## Engineering and validation
+- [Experimental Native Image](EXPERIMENTAL-NATIVE-IMAGE.md)
+- [QEMU/OVMF Validation](QEMU-OVMF-UEFI-TEST.md)
+- [Physical UEFI Validation Plan](PHYSICAL-UEFI-VALIDATION.md)
+- [Secure Boot](SECURE-BOOT.md)
+- [Legacy Runtime Migration Notes](NO-LOGIN-MIGRATION.md)
 
-Authentication is deferred. The `auth/server` and `auth/client` directories are future-feature source only and are not part of the boot image or boot sequence. Initial SelectOS boot must work with no LAN and no internet.
+## Terminology
+- **SelectOS startup environment:** the pre-OS environment launched by UEFI.
+- **OS discovery:** read-only detection of installed operating systems and boot entries.
+- **OS handoff:** starting the selected OS bootloader or EFI application.
+- **Agentless monitoring:** SelectOS-managed observation without a separate agent inside the selected OS. This is a product requirement, not a current implemented capability.
+- **Control Center:** optional central management plane for inventory, telemetry, alerts, and audit.
 
-## Runtime configuration compatibility
+## Status language
+Use Implemented only when code exists and has been tested for the stated behavior. Use Experimental when code exists but compatibility or reliability is incomplete. Use Planned for requirements without implementation. Use Not validated when adequate test evidence is absent.
 
-The legacy boot image receives the configuration as `/gate.json`; `scripts/build-image.sh` copies `config/select.json` to that compatibility path and creates `gate.marker`. These names are legacy runtime requirements, not the intended native SelectOS interface.
-
-## No-login migration
-
-The current prebuilt Gate/Gbox runtime may still display its legacy login. Removing that prompt requires replacing or rebuilding the initramfs from source. See [NO-LOGIN-MIGRATION.md](NO-LOGIN-MIGRATION.md) for the migration contract and acceptance tests.
-
-## Server management
-
-See [CONTROL-CENTER.md](CONTROL-CENTER.md) for the Debian LAN dashboard, device agent, API, TLS reverse proxy, backups, and restore operations.
+A successful image build, QEMU test, or generic EFI handoff test is not proof of physical installation, Windows/Linux compatibility, or runtime monitoring.
