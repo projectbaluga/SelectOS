@@ -42,7 +42,7 @@ The default UKIs and SelectOS manager are unsigned. The optional signing helper 
 
 ## Control Center
 
-The LAN-only SelectOS Control Center is separate from boot and local OS selection. It does not add a boot login requirement. The existing Linux heartbeat agent is a separate legacy capability and is not part of the Native one-time audit flow. See [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md).
+The LAN-only SelectOS Control Center is separate from boot and local OS selection. It now includes a token-authenticated Native one-time audit receiver and a Startup audits dashboard. The UEFI boot-time sender is still under implementation. The existing Linux heartbeat agent remains a separate legacy capability and is not part of the Native one-time audit flow. See [docs/CONTROL-CENTER.md](docs/CONTROL-CENTER.md).
 
 ## Runtime migration and release status
 

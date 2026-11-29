@@ -18,7 +18,7 @@ if [[ ! -f "$ENV_FILE" ]]; then
   [[ -z "$EXISTING_VOLUME" ]] || die "Existing database volume '$EXISTING_VOLUME' found but .env is missing. Restore the original auth/server/.env first; generating a new DB password could make the database inaccessible."
 fi
 
-if [[ -f "$ENV_FILE" ]] && grep -Eq 'REPLACE_WITH|^SELECTOS_(DB_PASSWORD|AUTH_TOKEN_KEY|ADMIN_PASSWORD|DEVICE_ENROLLMENT_TOKEN)=$' "$ENV_FILE"; then
+if [[ -f "$ENV_FILE" ]] && grep -Eq 'REPLACE_WITH|^SELECTOS_(DB_PASSWORD|AUTH_TOKEN_KEY|ADMIN_PASSWORD|DEVICE_ENROLLMENT_TOKEN|NATIVE_AUDIT_TOKEN)=$' "$ENV_FILE"; then
   [[ -z "$EXISTING_VOLUME" ]] || die "The existing .env contains template placeholders while database volume '$EXISTING_VOLUME' already exists. Restore the original .env; do not generate replacement database credentials."
   mv "$ENV_FILE" "$ENV_FILE.example-backup.$(date -u +%Y%m%dT%H%M%SZ)"
   rm -f "$ENV_FILE"
@@ -35,6 +35,7 @@ SELECTOS_ADMIN_PASSWORD=$ADMIN_PASSWORD
 SELECTOS_AUTH_PORT=8088
 SELECTOS_BIND_IP=127.0.0.1
 SELECTOS_DEVICE_ENROLLMENT_TOKEN=$(openssl rand -hex 32)
+SELECTOS_NATIVE_AUDIT_TOKEN=$(openssl rand -hex 32)
 EOF
   chmod 600 "$ENV_FILE"
   printf '\nNEW INSTALL: generated private credentials in %s\n' "$ENV_FILE"
@@ -45,6 +46,11 @@ else
   for key in SELECTOS_DB_PASSWORD SELECTOS_AUTH_TOKEN_KEY SELECTOS_ADMIN_PASSWORD SELECTOS_DEVICE_ENROLLMENT_TOKEN; do
     grep -Eq "^$key=.+$" "$ENV_FILE" || die "$key is missing or empty in .env."
   done
+  if ! grep -Eq "^SELECTOS_NATIVE_AUDIT_TOKEN=.+$" "$ENV_FILE"; then
+    printf "SELECTOS_NATIVE_AUDIT_TOKEN=%s\\n" "$(openssl rand -hex 32)" >> "$ENV_FILE"
+    chmod 600 "$ENV_FILE"
+    printf "Added a separate Native audit upload token to the existing .env.\\n"
+  fi
 fi
 
 if [[ -n "$EXISTING_VOLUME" ]]; then

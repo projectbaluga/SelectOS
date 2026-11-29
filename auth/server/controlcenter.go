@@ -49,12 +49,15 @@ func migrateControlCenter(db *sql.DB) error {
 
 func registerControlCenter(s *Server, mux *http.ServeMux) {
 	if err := migrateControlCenter(s.db); err != nil { panic(fmt.Errorf("control center migration: %w", err)) }
+	if err := migrateNativeAudits(s.db); err != nil { panic(fmt.Errorf("native audit migration: %w", err)) }
 	mux.HandleFunc("GET /dashboard", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/dashboard/", http.StatusTemporaryRedirect)
 	})
 	mux.Handle("GET /dashboard/", dashboardHandler())
 	mux.HandleFunc("POST /v1/devices/enroll", s.enrollDevice)
 	mux.HandleFunc("POST /v1/devices/heartbeat", s.deviceAuth(s.heartbeat))
+	mux.HandleFunc("POST /v1/native/audits", s.receiveNativeAudit)
+	mux.HandleFunc("GET /v1/admin/native-audits", s.auth(s.admin(s.listNativeAudits)))
 	mux.HandleFunc("GET /v1/admin/overview", s.auth(s.admin(s.overview)))
 	mux.HandleFunc("GET /v1/admin/metrics", s.auth(s.admin(s.metrics)))
 	mux.HandleFunc("GET /v1/admin/devices", s.auth(s.admin(s.listDevices)))
