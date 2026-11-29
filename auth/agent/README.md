@@ -1,6 +1,8 @@
-# SelectOS LAN Device Agent
+# Legacy SelectOS LAN Device Agent
 
-Small Go agent for Linux SelectOS endpoints. It enrolls once with the server's enrollment secret, stores a per-device credential with mode 0600, and sends a heartbeat every 30 seconds. It does not implement desktop login, remote command execution, reboot, or shutdown.
+> **Legacy / optional only.** This Linux systemd agent is not part of the SelectOS Native one-time startup audit. Do not install it for the Native workflow. Native is intended to collect one PC audit during SelectOS startup, send it to the locally deployed Control Center, then continue booting the selected existing OS. No in-OS agent or recurring heartbeat is required.
+
+This older Go agent enrolls with the server's enrollment secret, stores a per-device credential with mode 0600, and sends a heartbeat every 30 seconds. It does not implement desktop login, remote command execution, reboot, or shutdown.
 
 ## Guided installation
 
