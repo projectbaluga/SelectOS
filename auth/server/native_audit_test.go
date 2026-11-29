@@ -37,3 +37,12 @@ func TestRejectInvalidNativeAudit(t *testing.T) {
 		if validNativeAudit(input) { t.Errorf("case %d unexpectedly passed validation",i) }
 	}
 }
+
+func TestNativeAuditID(t *testing.T) {
+	for _, id := range []string{"boot-2026-11-29-000001", "machine_0001.audit"} {
+		if !validNativeAuditID(id) { t.Errorf("expected audit ID %q to be valid", id) }
+	}
+	for _, id := range []string{"", "short", "bad/id-0001", "contains space", string(make([]byte, 81))} {
+		if validNativeAuditID(id) { t.Errorf("expected audit ID %q to be rejected", id) }
+	}
+}
