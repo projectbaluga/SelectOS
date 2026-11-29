@@ -29,13 +29,25 @@ static BOOLEAN AuditId(const CHAR8 *s) {
  UINTN i,n=0; if(!s||!*s)return FALSE;
  for(i=0;s[i];i++){CHAR8 ch=s[i];if(!(ch>='a'&&ch<='z')&&!(ch>='A'&&ch<='Z')&&!(ch>='0'&&ch<='9')&&ch!='-'&&ch!='_'&&ch!='.')return FALSE;if(++n>80)return FALSE;}return n>=8;
 }
+typedef struct _SELECTOS_RNG_PROTOCOL SELECTOS_RNG_PROTOCOL;
+typedef EFI_STATUS (EFIAPI *SELECTOS_RNG_GET)(SELECTOS_RNG_PROTOCOL *,EFI_GUID *,UINTN,UINT8 *);
+struct _SELECTOS_RNG_PROTOCOL { SELECTOS_RNG_GET GetRNG; };
+static EFI_GUID SelectOSRngGuid={0x3152bca5,0xeade,0x433d,{0x86,0x2e,0xc0,0x1c,0xdc,0x29,0x1f,0x44}};
 static UINT32 AuditSequence;
-static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[40]) {
- UINTN n=0; UINT32 seq=++AuditSequence; if(!t||!out||seq==0)return FALSE;
+static BOOLEAN AuditGenerateId(const EFI_TIME *t, CHAR8 out[64]) {
+ UINTN n=0,i;UINT8 random[16];SELECTOS_RNG_PROTOCOL *rng=NULL;EFI_STATUS status;
+ if(!t||!out)return FALSE;
  out[n++]='s';out[n++]='e';out[n++]='l';out[n++]='-';
  out[n++]=(CHAR8)('0'+(t->Year/1000)%10);out[n++]=(CHAR8)('0'+(t->Year/100)%10);out[n++]=(CHAR8)('0'+(t->Year/10)%10);out[n++]=(CHAR8)('0'+t->Year%10);
  out[n++]='-';out[n++]=(CHAR8)('0'+t->Month/10);out[n++]=(CHAR8)('0'+t->Month%10);out[n++]=(CHAR8)('0'+t->Day/10);out[n++]=(CHAR8)('0'+t->Day%10);out[n++]='-';
- {UINT32 div=100000;while(div){out[n++]=(CHAR8)('0'+(seq/div)%10);div/=10;}}
+ status=uefi_call_wrapper(BS->LocateProtocol,3,&SelectOSRngGuid,NULL,(VOID **)&rng);
+ if(!EFI_ERROR(status)&&rng&&rng->GetRNG&&!EFI_ERROR(uefi_call_wrapper(rng->GetRNG,4,rng,NULL,sizeof(random),random))){
+  static const CHAR8 hex[]="0123456789abcdef";
+  for(i=0;i<sizeof(random);i++){out[n++]=hex[random[i]>>4];out[n++]=hex[random[i]&15];}
+ } else {
+  UINT32 seq=++AuditSequence;UINT32 div=100000;
+  while(div){out[n++]=(CHAR8)('0'+(seq/div)%10);div/=10;}
+ }
  out[n]=0;return AuditId(out);
 }
 static BOOLEAN AuditLeap(UINTN y){return y%4==0&&(y%100!=0||y%400==0);}
@@ -68,7 +80,7 @@ static BOOLEAN AuditText(CHAR8 *out,UINTN *used,UINTN cap,const CHAR8 *s){UINTN 
 static BOOLEAN AuditJsonString(CHAR8 *out,UINTN *used,UINTN cap,const CHAR8 *s){UINTN i;if(!AuditPut(out,used,cap,'"'))return FALSE;for(i=0;s&&s[i];i++){UINT8 c=(UINT8)s[i];if(c<0x20)return FALSE;if(c=='"'||c=='\\')if(!AuditPut(out,used,cap,'\\'))return FALSE;if(!AuditPut(out,used,cap,(CHAR8)c))return FALSE;}return AuditPut(out,used,cap,'"');}
 /* Empty inventory values are explicit: never infer hardware we cannot read. */
 BOOLEAN SelectOSAuditBuildPayload(const SELECTOS_AUDIT_CONFIG *cfg,const EFI_TIME *t,CHAR8 *out,UINTN cap,UINTN *length) {
- UINTN n=0;CHAR8 ts[40],id[40];UINTN p=0;INTN tz;
+ UINTN n=0;CHAR8 ts[40],id[64];UINTN p=0;INTN tz;
  if(!cfg||!AuditValidTime(t)||!AuditGenerateId(t,id)||!out||!length||cap>SELECTOS_AUDIT_BODY_MAX||cap<512)return FALSE;
  ts[p++]=(CHAR8)('0'+(t->Year/1000)%10);ts[p++]=(CHAR8)('0'+(t->Year/100)%10);ts[p++]=(CHAR8)('0'+(t->Year/10)%10);ts[p++]=(CHAR8)('0'+t->Year%10);
  ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Month/10);ts[p++]=(CHAR8)('0'+t->Month%10);ts[p++]='-';ts[p++]=(CHAR8)('0'+t->Day/10);ts[p++]=(CHAR8)('0'+t->Day%10);ts[p++]='T';ts[p++]=(CHAR8)('0'+t->Hour/10);ts[p++]=(CHAR8)('0'+t->Hour%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Minute/10);ts[p++]=(CHAR8)('0'+t->Minute%10);ts[p++]=':';ts[p++]=(CHAR8)('0'+t->Second/10);ts[p++]=(CHAR8)('0'+t->Second%10);
