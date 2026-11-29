@@ -88,6 +88,15 @@ losetup -d "$LOOP"; LOOP=""
 trap - EXIT
 mv -- "$TMP_OUT" "$OUT"
 [[ -s "$OUT" ]] || { echo "ERROR: Native image was not created." >&2; exit 1; }
+
+# The image packager runs as root because it needs loop devices and mounts.
+# Return the completed artifact and its directory to the invoking workspace
+# user before the unprivileged QEMU test (and artifact uploader) accesses it.
+BUILD_UID="${SUDO_UID:-$(stat -c '%u' "$ROOT")}"
+BUILD_GID="${SUDO_GID:-$(stat -c '%g' "$ROOT")}"
+chown "$BUILD_UID:$BUILD_GID" "$OUT" "$DIST"
+chmod 0755 "$DIST"
+chmod 0644 "$OUT"
 cat > "${DIST}/IMAGE-BUILD-INFO.txt" <<INFO
 PRODUCT=SelectOS
 RUNTIME=native-initramfs-bringup
