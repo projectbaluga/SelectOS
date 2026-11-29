@@ -175,7 +175,7 @@ BOOLEAN SelectOSAuditParseConfig(const CHAR8 *data, UINTN length,
         if (AuditEqual(line, "url")) {
             CHAR8 endpoint[128];
             CHAR8 *host, *path, *colon = NULL;
-            UINTN i = 0, endpointLength = 0;
+            UINTN endpointLength = 0;
             if ((seen & 1) != 0 || !AuditCopy(value, endpoint, sizeof(endpoint)))
                 return FALSE;
             seen |= 1;
@@ -193,6 +193,7 @@ BOOLEAN SelectOSAuditParseConfig(const CHAR8 *data, UINTN length,
                 ++path;
             }
             if (!AuditEqual(path, "/v1/native/audits")) return FALSE;
+            *path = 0;
             if (colon != NULL) {
                 *colon = 0;
                 if (!AuditPort(colon + 1, config->port)) return FALSE;
@@ -204,7 +205,6 @@ BOOLEAN SelectOSAuditParseConfig(const CHAR8 *data, UINTN length,
             if (!AuditIPv4(host, config->host) ||
                 !AuditCopy(value, config->url, sizeof(config->url)))
                 return FALSE;
-            (void)i;
         } else if (AuditEqual(line, "device_id")) {
             if ((seen & 2) != 0 || !AuditId(value) ||
                 !AuditCopy(value, config->device_id, sizeof(config->device_id)))
@@ -432,11 +432,13 @@ static const UINT8 *AuditSmbiosNext(const UINT8 *record,
 
 static VOID AuditParseSmbiosTable(UINT8 *table, UINTN tableLength,
                                   SELECTOS_SMBIOS_INVENTORY *inventory) {
-    UINT8 *cursor = table;
-    UINT8 *end = table + tableLength;
+    UINT8 *cursor;
+    UINT8 *end;
     UINTN records = 0;
     if (table == NULL || inventory == NULL || tableLength < 4 ||
         tableLength > SELECTOS_SMBIOS_MAX_BYTES) return;
+    cursor = table;
+    end = table + tableLength;
     while (cursor + 4 <= end && records++ < SELECTOS_SMBIOS_MAX_RECORDS) {
         UINT8 type = cursor[0], formattedLength = cursor[1];
         const UINT8 *next;
@@ -474,6 +476,13 @@ static VOID AuditParseSmbiosTable(UINT8 *table, UINTN tableLength,
     }
 }
 
+static BOOLEAN AuditGuidEqual(const EFI_GUID *left, const EFI_GUID *right) {
+    return left != NULL && right != NULL &&
+           left->Data1 == right->Data1 && left->Data2 == right->Data2 &&
+           left->Data3 == right->Data3 &&
+           CompareMem(left->Data4, right->Data4, sizeof(left->Data4)) == 0;
+}
+
 static VOID AuditCollectSmbios(SELECTOS_SMBIOS_INVENTORY *inventory) {
     UINTN i;
     if (inventory == NULL || ST == NULL || ST->ConfigurationTable == NULL)
@@ -483,7 +492,7 @@ static VOID AuditCollectSmbios(SELECTOS_SMBIOS_INVENTORY *inventory) {
         EFI_CONFIGURATION_TABLE *entry = &ST->ConfigurationTable[i];
         UINT8 *point = (UINT8 *)entry->VendorTable;
         if (point == NULL) continue;
-        if (CompareGuid(&entry->VendorGuid, &SelectOSSmbiosGuid)) {
+        if (AuditGuidEqual(&entry->VendorGuid, &SelectOSSmbiosGuid)) {
             UINTN entryLength, tableLength;
             UINT32 tableAddress;
             if (point[0] != '_' || point[1] != 'S' || point[2] != 'M' ||
@@ -505,7 +514,7 @@ static VOID AuditCollectSmbios(SELECTOS_SMBIOS_INVENTORY *inventory) {
                                       tableLength, inventory);
             return;
         }
-        if (CompareGuid(&entry->VendorGuid, &SelectOSSmbios3Guid)) {
+        if (AuditGuidEqual(&entry->VendorGuid, &SelectOSSmbios3Guid)) {
             UINTN entryLength, tableLength;
             UINT64 tableAddress = 0;
             if (point[0] != '_' || point[1] != 'S' || point[2] != 'M' ||
@@ -719,7 +728,6 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     UINTN serviceCount = 0, i;
     EFI_STATUS status;
     SELECTOS_HTTP_CONTEXT *context = NULL;
-    BOOLEAN configured = FALSE;
     if (config == NULL || payload == NULL || payloadLength == 0 ||
         payloadLength > SELECTOS_AUDIT_BODY_MAX) return EFI_INVALID_PARAMETER;
 
@@ -854,9 +862,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     if (!AuditWaitToken(context->Http, context->RequestEvent,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
         if (!AuditCancelAndQuiesce(context, FALSE)) {
-            uefi_call_wrapper(BS->FreePool, 1, context->Body);
-            context->Body = NULL;
-            return EFI_TIMEOUT; /* Keep token/event/context/child alive for safety. */
+            return EFI_TIMEOUT; /* Keep token/event/body/context/child alive for safety. */
         }
         AuditDestroyHttpContext(context, TRUE);
         return EFI_TIMEOUT;
@@ -883,9 +889,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     if (!AuditWaitToken(context->Http, context->ResponseEvent,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
         if (!AuditCancelAndQuiesce(context, TRUE)) {
-            uefi_call_wrapper(BS->FreePool, 1, context->Body);
-            context->Body = NULL;
-            return EFI_TIMEOUT; /* Retain the child until the response is quiescent. */
+            return EFI_TIMEOUT; /* Retain the child and all token storage until quiescent. */
         }
         AuditDestroyHttpContext(context, TRUE);
         return EFI_TIMEOUT;
