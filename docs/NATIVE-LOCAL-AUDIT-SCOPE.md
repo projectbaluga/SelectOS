@@ -59,6 +59,7 @@ SelectOS must discover and launch existing OS bootloaders without reinstalling, 
 
 ## Implementation status
 
-This document defines the target scope; it does not claim the workflow is implemented. The current Native initramfs still has a diagnostic PID 1 flow, and its EFI discovery menu is read-only/diagnostic. The current Control Center documentation describes a separate Linux heartbeat agent; that agent is not the intended Native audit mechanism and must not be installed as part of this workflow.
-
-The next implementation work should be limited to the one-time Native audit collector, a small authenticated Control Center audit-receive endpoint, and the boot handoff needed to continue into an existing OS. Validate each part with automated tests before claiming it works.
+- The Control Center now has a dedicated authenticated one-time audit receiver, PostgreSQL storage with `audit_id` deduplication, and an administrator-only Startup audits view.
+- The old Linux heartbeat agent remains separate and is not part of this flow.
+- The Native UEFI manager still needs the boot-time inventory collector and best-effort local-network HTTP sender. Until that is implemented, the receiver cannot yet receive audits from a real SelectOS boot.
+- Existing UEFI `LoadImage` / `StartImage` logic remains the OS handoff mechanism; the audit must run before this call and must never prevent handoff if upload fails. Validate each part with automated tests before claiming it works.
