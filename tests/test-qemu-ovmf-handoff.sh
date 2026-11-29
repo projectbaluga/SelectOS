@@ -105,16 +105,59 @@ mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/ubuntu/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/selectos.efi" ::/EFI/SelectOS/selectos.efi
 mcopy -i "$FAT_IMAGE" "$WORK/grubx64.efi" ::/EFI/ubuntu/grubx64.efi
+AUDIT_CASE="${SELECTOS_QEMU_AUDIT_CASE:-handoff}"
+if [[ "$AUDIT_CASE" != "missing" && "$AUDIT_CASE" != "handoff" ]]; then
+  AUDIT_URL="http://10.0.2.2:18765/v1/native/audits"
+  AUDIT_TOKEN="selectos-qemu-audit-token-0123456789abcdef"
+  [[ "$AUDIT_CASE" != "unreachable" ]] || AUDIT_URL="http://10.0.2.2:18766/v1/native/audits"
+  [[ "$AUDIT_CASE" != "malformed" ]] || AUDIT_TOKEN="short"
+  printf "url=%s\ndevice_id=selectos-qemu-0001\ntoken=%s\n" "$AUDIT_URL" "$AUDIT_TOKEN" > "$WORK/audit.conf"
+  mcopy -i "$FAT_IMAGE" "$WORK/audit.conf" ::/EFI/SelectOS/audit.conf
+fi
 mdir -i "$FAT_IMAGE" ::/EFI/BOOT
 mdir -i "$FAT_IMAGE" ::/EFI/SelectOS
 mdir -i "$FAT_IMAGE" ::/EFI/ubuntu
 
 python3 - "$WORK/uefi-test.img" "$OVMF_CODE" "$WORK/OVMF_VARS.fd" "$WORK/serial.log" "$WORK" <<'PY'
-import json, os, socket, subprocess, sys, time
+import http.server, json, os, socket, subprocess, sys, threading, time
 image, firmware, variables, serial_log, work = sys.argv[1:6]
+scenario = os.environ.get("SELECTOS_QEMU_AUDIT_CASE", "handoff")
+token = "selectos-qemu-audit-token-0123456789abcdef"
+received = threading.Event()
+captured = {}
+errors = []
+class Receiver(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        try:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+            if self.path != "/v1/native/audits": raise AssertionError("wrong POST path")
+            if self.headers.get("X-SelectOS-Audit-Token") != token: raise AssertionError("wrong audit token")
+            if self.headers.get("Content-Type") != "application/json": raise AssertionError("wrong content type")
+            payload = json.loads(body.decode("utf-8"))
+            if not payload.get("audit_id") or not payload.get("device_id"): raise AssertionError("empty audit payload")
+            if scenario == "success" and (not payload.get("firmware_vendor") or not payload.get("boot_entries") or not payload["boot_entries"][0].get("label") or not payload["boot_entries"][0].get("path")): raise AssertionError("firmware/selected-entry inventory missing")
+            if scenario == "success" and payload.get("baseboard_manufacturer") != "SelectOS Test Board": raise AssertionError("SMBIOS baseboard data missing")
+            captured["payload"] = payload
+            received.set()
+            if scenario == "timeout": time.sleep(12)
+            self.send_response(202); self.end_headers(); self.wfile.write(b'{"accepted":true}')
+        except Exception as exc:
+            errors.append(str(exc)); received.set()
+            try: self.send_response(400); self.end_headers()
+            except Exception: pass
+    def log_message(self, *_): pass
+server = None
+if scenario not in ("handoff", "unreachable"):
+    server = http.server.ThreadingHTTPServer(("0.0.0.0", 18765), Receiver)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
 qmp_path = os.path.join(work, "qmp.sock")
 cmd = [
     "qemu-system-x86_64", "-machine", "pc,accel=tcg", "-m", "512",
+    "-device", "virtio-rng-pci", "-netdev", "user,id=net0", "-device", "e1000,netdev=net0",
+    "-smbios", "type=0,vendor=SelectOS Test BIOS,version=0.1",
+    "-smbios", "type=1,manufacturer=SelectOS Test OEM,product=SelectOS QEMU System",
+    "-smbios", "type=2,manufacturer=SelectOS Test Board,product=SelectOS Test Board",
     "-drive", f"if=pflash,format=raw,readonly=on,file={firmware}",
     "-drive", f"if=pflash,format=raw,file={variables}",
     "-display", "none", "-serial", f"file:{serial_log}",
@@ -203,6 +246,21 @@ try:
         time.sleep(0.25)
     else:
         raise RuntimeError("Timed out waiting for child EFI handoff marker")
+    if scenario == "success":
+        if not received.wait(20): raise RuntimeError("mock HTTP receiver did not receive POST")
+        if errors: raise RuntimeError("; ".join(errors))
+        if not captured.get("payload"): raise RuntimeError("receiver captured no payload")
+    elif scenario == "timeout":
+        if not received.wait(2): raise RuntimeError("delayed receiver did not observe POST")
+    elif scenario in ("missing", "malformed", "unreachable"):
+        if received.is_set(): raise RuntimeError("unexpected POST in " + scenario)
+    with open(serial_log, "r", errors="replace") as log: audit_output = log.read()
+    if scenario == "missing" and "SELECTOS_AUDIT_CONFIG_MISSING" not in audit_output:
+        raise RuntimeError("missing-config fail-open marker absent")
+    if scenario in ("malformed", "unreachable", "timeout") and "SELECTOS_AUDIT_ATTEMPT_FAILED" not in audit_output:
+        raise RuntimeError("audit failure fail-open marker absent")
+    if scenario == "success" and "SELECTOS_AUDIT_POST_ACCEPTED" not in audit_output:
+        raise RuntimeError("successful audit marker absent")
 finally:
     try:
         sock.close()
@@ -223,6 +281,9 @@ finally:
             output = serial.read()
         if output:
             print("QEMU serial output:\\n" + output, file=sys.stderr)
+    if server:
+        server.shutdown()
+        server.server_close()
     try:
         os.unlink(qmp_path)
     except FileNotFoundError:

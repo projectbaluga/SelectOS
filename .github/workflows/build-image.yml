@@ -150,8 +150,12 @@ jobs:
       - name: Run full Native GPT/ESP normal and recovery QEMU tests
         run: bash tests/test-qemu-native-image-boot.sh
 
-      - name: Run UEFI manager child-loader handoff test
-        run: bash tests/test-qemu-ovmf-handoff.sh
+      - name: Run UEFI audit POST and fail-open QEMU/OVMF tests
+        run: |
+          for audit_case in success timeout unreachable missing malformed; do
+            echo "Running UEFI audit scenario: $audit_case"
+            SELECTOS_QEMU_AUDIT_CASE="$audit_case" bash tests/test-qemu-ovmf-handoff.sh
+          done
 
       - name: Extract legacy compatibility assets
         shell: bash

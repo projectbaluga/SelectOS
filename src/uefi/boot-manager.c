@@ -2,12 +2,68 @@
 #include <efilib.h>
 #include <efiprot.h>
 #include <stdarg.h>
+#include "native-audit.h"
 #define MAX_BOOT_ENTRIES 64
 #define EFI_SIMPLE_FS_GUID { 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 static EFI_GUID SimpleFsGuid = EFI_SIMPLE_FS_GUID;
 typedef struct { EFI_HANDLE Device; CHAR16 Path[128]; CHAR16 Label[64]; } BOOT_ENTRY;
 static BOOT_ENTRY Entries[MAX_BOOT_ENTRIES];
 static UINTN EntryCount;
+
+#define SELECTOS_AUDIT_CONFIG_PATH L"EFI\\SelectOS\\audit.conf"
+static EFI_FILE_HANDLE OpenAuditPathReadOnly(EFI_FILE_HANDLE Root, const CHAR16 *Path) {
+    EFI_FILE_HANDLE Current=Root;
+    BOOLEAN OwnsCurrent=FALSE;
+    UINTN pos=0;
+    if(!Root||!Path||!*Path)return NULL;
+    while(Path[pos]) {
+        CHAR16 component[64];UINTN n=0;
+        EFI_FILE_HANDLE Next=NULL;EFI_STATUS Status;
+        while(Path[pos]&&Path[pos]!=L'\\') {
+            if(n+1>=sizeof(component)/sizeof(component[0])) {
+                if(OwnsCurrent)(void)uefi_call_wrapper(Current->Close,1,Current);
+                return NULL;
+            }
+            component[n++]=Path[pos++];
+        }
+        if(Path[pos]==L'\\')++pos;
+        if(!n)continue;
+        component[n]=0;
+        Status=uefi_call_wrapper(Current->Open,5,Current,&Next,component,EFI_FILE_MODE_READ,0);
+        if(EFI_ERROR(Status)||!Next) {
+            if(OwnsCurrent)(void)uefi_call_wrapper(Current->Close,1,Current);
+            return NULL;
+        }
+        if(OwnsCurrent)(void)uefi_call_wrapper(Current->Close,1,Current);
+        Current=Next;OwnsCurrent=TRUE;
+    }
+    return OwnsCurrent?Current:NULL;
+}
+static BOOLEAN ReadAuditConfig(EFI_HANDLE ImageHandle, CHAR8 Buffer[1024], UINTN *Length) {
+    EFI_LOADED_IMAGE *LoadedImage=NULL;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs=NULL;
+    EFI_FILE_HANDLE Root=NULL,File=NULL;
+    EFI_STATUS Status;
+    UINTN Size=1024;
+    if(!Buffer||!Length)return FALSE;
+    *Length=0;
+    Status=uefi_call_wrapper(BS->HandleProtocol,3,ImageHandle,&LoadedImageProtocol,(VOID **)&LoadedImage);
+    if(EFI_ERROR(Status)||!LoadedImage||!LoadedImage->DeviceHandle)return FALSE;
+    Status=uefi_call_wrapper(BS->HandleProtocol,3,LoadedImage->DeviceHandle,&SimpleFsGuid,(VOID **)&Fs);
+    if(EFI_ERROR(Status)||!Fs)return FALSE;
+    Status=uefi_call_wrapper(Fs->OpenVolume,2,Fs,&Root);
+    if(EFI_ERROR(Status)||!Root)return FALSE;
+    File=OpenAuditPathReadOnly(Root,SELECTOS_AUDIT_CONFIG_PATH);
+    Status=File?EFI_SUCCESS:EFI_NOT_FOUND;
+    if(!EFI_ERROR(Status)&&File){
+        Status=uefi_call_wrapper(File->Read,3,File,&Size,Buffer);
+        if(!EFI_ERROR(Status)&&Size>0&&Size<1024)*Length=Size;
+        (void)uefi_call_wrapper(File->Close,1,File);
+    }
+    (void)uefi_call_wrapper(Root->Close,1,Root);
+    return *Length>0;
+}
+
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
 static VOID WriteTestDiagnostics(VOID) {
     EFI_HANDLE *Handles = NULL;
@@ -568,6 +624,7 @@ static EFI_STATUS LaunchEntry(EFI_HANDLE ImageHandle, const BOOT_ENTRY *Entry) {
     return Status;
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+    static BOOLEAN AuditAttempted = FALSE;
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
     if (SystemTable != NULL && SystemTable->ConOut != NULL) {
         CHAR16 Marker[] = L"SELECTOS_MANAGER_ENTRYPOINT_REACHED\r\n";
@@ -634,6 +691,29 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             LocalPrint(L"\r\nInvalid selection. Press any key to retry.\r\n");
             PauseForKey();
             continue;
+        }
+        if (!AuditAttempted) {
+            CHAR8 AuditConfig[1024]; UINTN AuditConfigLength=0;
+            AuditAttempted=TRUE;
+            if (ReadAuditConfig(ImageHandle,AuditConfig,&AuditConfigLength)) {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+                { CHAR16 Marker[] = L"SELECTOS_AUDIT_CONFIG_READ\\r\\n"; uefi_call_wrapper(ST->ConOut->OutputString,2,ST->ConOut,Marker); }
+#endif
+                if (SelectOSAuditRun(ImageHandle,SystemTable,AuditConfig,AuditConfigLength,
+                                     Entries[Selection-1].Label,Entries[Selection-1].Path)) {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+                    { CHAR16 Marker[] = L"SELECTOS_AUDIT_POST_ACCEPTED\\r\\n"; uefi_call_wrapper(ST->ConOut->OutputString,2,ST->ConOut,Marker); }
+#endif
+                } else {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+                    { CHAR16 Marker[] = L"SELECTOS_AUDIT_ATTEMPT_FAILED\\r\\n"; uefi_call_wrapper(ST->ConOut->OutputString,2,ST->ConOut,Marker); }
+#endif
+                }
+            } else {
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+                { CHAR16 Marker[] = L"SELECTOS_AUDIT_CONFIG_MISSING\\r\\n"; uefi_call_wrapper(ST->ConOut->OutputString,2,ST->ConOut,Marker); }
+#endif
+            }
         }
         Status = LaunchEntry(ImageHandle, &Entries[Selection - 1]);
         if (Status == EFI_SECURITY_VIOLATION) {
