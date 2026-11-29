@@ -13,8 +13,7 @@ SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-1767225600}"
 JOBS="${SELECTOS_KERNEL_JOBS:-2}"
 SOURCE="$WORK/linux-${VERSION}"
 BUILD="$WORK/build"
-CACHE_DIR="${SELECTOS_KERNEL_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/selectos-kernel}"
-CACHE="$CACHE_DIR/${ARCHIVE}"
+CACHE="$WORK/${ARCHIVE}"
 
 cleanup() {
   if [[ "$KEEP_WORK" != "1" && -z "${SELECTOS_KERNEL_WORK:-}" ]]; then
@@ -34,7 +33,7 @@ done
 [[ -s "$ROOT/config/kernel-x86_64.fragment" ]] || { echo "ERROR: Kernel config fragment missing." >&2; exit 1; }
 [[ "$JOBS" =~ ^[1-9][0-9]*$ ]] || { echo "ERROR: SELECTOS_KERNEL_JOBS must be a positive integer." >&2; exit 1; }
 [[ "$SOURCE_DATE_EPOCH" =~ ^[0-9]+$ ]] || { echo "ERROR: SOURCE_DATE_EPOCH must be an integer." >&2; exit 1; }
-mkdir -p "$OUT" "$WORK" "$CACHE_DIR"
+mkdir -p "$OUT" "$WORK"
 
 if [[ ! -s "$CACHE" ]]; then
   curl --fail --location --retry 3 --retry-delay 2 "$URL" -o "$CACHE"

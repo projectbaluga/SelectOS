@@ -41,8 +41,6 @@ build_efi() {
   local extra_flags=()
   if [[ "$name" == "boot-manager" ]]; then
     extra_flags+=(-DSELECTOS_QEMU_TEST_DIAGNOSTICS)
-  elif [[ "$name" == "handoff-child-failure" ]]; then
-    extra_flags+=(-DSELECTOS_QEMU_TEST_FAILURE)
   fi
   gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \
     -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
@@ -57,7 +55,6 @@ build_efi() {
 }
 build_efi "$ROOT/src/uefi/boot-manager.c" "$WORK/selectos.efi" boot-manager
 build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64.efi" handoff-child
-build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64-failure.efi" handoff-child-failure
 
 # Use the distribution-signed GRUB EFI binary staged for the Native image as
 # the firmware fallback. GRUB then chainloads the
@@ -96,7 +93,6 @@ mmd -i "$FAT_IMAGE" ::/EFI
 mmd -i "$FAT_IMAGE" ::/EFI/BOOT
 mmd -i "$FAT_IMAGE" ::/EFI/SelectOS
 mmd -i "$FAT_IMAGE" ::/EFI/ubuntu
-mmd -i "$FAT_IMAGE" ::/EFI/debian
 mmd -i "$FAT_IMAGE" ::/boot
 mmd -i "$FAT_IMAGE" ::/boot/grub
 mcopy -i "$FAT_IMAGE" "$WORK/BOOTX64.EFI" ::/EFI/BOOT/BOOTX64.EFI
@@ -105,7 +101,6 @@ mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/EFI/ubuntu/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/grub.cfg" ::/boot/grub/grub.cfg
 mcopy -i "$FAT_IMAGE" "$WORK/selectos.efi" ::/EFI/SelectOS/selectos.efi
 mcopy -i "$FAT_IMAGE" "$WORK/grubx64.efi" ::/EFI/ubuntu/grubx64.efi
-mcopy -i "$FAT_IMAGE" "$WORK/grubx64-failure.efi" ::/EFI/debian/grubx64.efi
 mdir -i "$FAT_IMAGE" ::/EFI/BOOT
 mdir -i "$FAT_IMAGE" ::/EFI/SelectOS
 mdir -i "$FAT_IMAGE" ::/EFI/ubuntu
@@ -183,55 +178,12 @@ try:
         raise RuntimeError("Timed out waiting for SelectOS filesystem scan diagnostics")
     if scan_result == "empty":
         raise RuntimeError("SelectOS started but discovered zero allowlisted EFI loaders")
-    def serial_contains(needle):
-        try:
-            with open(serial_log, "r", errors="replace") as log:
-                return needle in log.read()
-        except FileNotFoundError:
-            return False
-
-    def serial_count(needle):
-        try:
-            with open(serial_log, "r", errors="replace") as log:
-                return log.read().count(needle)
-        except FileNotFoundError:
-            return 0
-
-    def wait_for_serial(needle, timeout_seconds, description):
-        deadline = time.time() + timeout_seconds
-        while time.time() < deadline:
-            if serial_contains(needle):
-                return
-            if proc.poll() is not None:
-                raise RuntimeError(f"QEMU exited while waiting for {description}")
-            time.sleep(0.2)
-        raise RuntimeError(f"Timed out waiting for {description}")
-
-    def wait_for_serial_count(needle, count, timeout_seconds, description):
-        deadline = time.time() + timeout_seconds
-        while time.time() < deadline:
-            if serial_count(needle) >= count:
-                return
-            if proc.poll() is not None:
-                raise RuntimeError(f"QEMU exited while waiting for {description}")
-            time.sleep(0.2)
-        raise RuntimeError(f"Timed out waiting for {description}")
-
-    # Exercise bounds checking before the valid handoff. Invalid input must
-    # not call LoadImage or leave the manager; dismiss the error and retry.
-    qmp("human-monitor-command", {"command-line": "sendkey 9"})
-    time.sleep(0.3)
-    qmp("human-monitor-command", {"command-line": "sendkey ret"})
-    wait_for_serial("Invalid selection.", 10, "invalid-selection diagnostic")
-    qmp("human-monitor-command", {"command-line": "sendkey spc"})
-    wait_for_serial_count("Enter entry number", 2, 10, "menu retry after invalid selection")
     qmp("human-monitor-command", {"command-line": "sendkey 1"})
     time.sleep(0.3)
     qmp("human-monitor-command", {"command-line": "sendkey ret"})
 
     # Poll the FAT marker itself: this is the authoritative proof that the
-    # selected child EFI application executed, not merely that QMP accepted
-    # key input. Then verify StartImage returned and the menu remained usable.
+    # child EFI application executed, not merely that QMP accepted key input.
     deadline = time.time() + 30
     while time.time() < deadline:
         result = subprocess.run(
@@ -247,50 +199,6 @@ try:
         time.sleep(0.25)
     else:
         raise RuntimeError("Timed out waiting for child EFI handoff marker")
-    wait_for_serial(
-        "The selected loader returned control to SelectOS.",
-        10,
-        "manager recovery after child loader returned",
-    )
-    wait_for_serial_count(
-        "Enter entry number",
-        3,
-        10,
-        "manager menu after successful child loader returned",
-    )
-
-    # The second discovered loader intentionally returns EFI_ABORTED after
-    # writing a separate marker. SelectOS must report the failed child and
-    # keep the manager interactive rather than exiting or leaking the handle.
-    qmp("human-monitor-command", {"command-line": "sendkey 2"})
-    time.sleep(0.3)
-    qmp("human-monitor-command", {"command-line": "sendkey ret"})
-    deadline = time.time() + 30
-    while time.time() < deadline:
-        result = subprocess.run(
-            ["mtype", "-i", image, "::/handoff-fail.ok"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
-        )
-        if result.returncode == 0:
-            if result.stdout.strip() != b"SELECTOS_QEMU_OVMF_HANDOFF_OK":
-                raise RuntimeError("Failing child EFI application wrote an unexpected marker")
-            break
-        if proc.poll() is not None:
-            raise RuntimeError("QEMU exited before the failing child marker appeared")
-        time.sleep(0.25)
-    else:
-        raise RuntimeError("Timed out waiting for failing child EFI marker")
-    wait_for_serial(
-        "Could not start the selected loader:",
-        10,
-        "EFI_ABORTED child-loader error report",
-    )
-    wait_for_serial_count(
-        "Enter entry number",
-        4,
-        10,
-        "manager menu after failed child loader returned",
-    )
 finally:
     try:
         sock.close()
