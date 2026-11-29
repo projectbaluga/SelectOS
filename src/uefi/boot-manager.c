@@ -1,6 +1,7 @@
 #include <efi.h>
 #include <efilib.h>
 #include <efiprot.h>
+#include "native-audit.h"
 #include <stdarg.h>
 #define MAX_BOOT_ENTRIES 64
 #define EFI_SIMPLE_FS_GUID { 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
@@ -568,6 +569,8 @@ static EFI_STATUS LaunchEntry(EFI_HANDLE ImageHandle, const BOOT_ENTRY *Entry) {
     return Status;
 }
 EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable) {
+    BOOLEAN AuditAttempted = FALSE;
+    EFI_STATUS AuditStatus = EFI_SUCCESS;
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
     if (SystemTable != NULL && SystemTable->ConOut != NULL) {
         CHAR16 Marker[] = L"SELECTOS_MANAGER_ENTRYPOINT_REACHED\r\n";
@@ -634,6 +637,23 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             LocalPrint(L"\r\nInvalid selection. Press any key to retry.\r\n");
             PauseForKey();
             continue;
+        }
+        /* Send one read-only boot snapshot per manager invocation. Audit is
+         * deliberately fail-open: no status from the collector or network
+         * client is allowed to gate the selected OS handoff.
+         */
+        if (!AuditAttempted) {
+            AuditAttempted = TRUE;
+            AuditStatus = SelectOSNativeAudit(ImageHandle,
+                                              Entries[Selection - 1].Label,
+                                              Entries[Selection - 1].Path);
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+            if (EFI_ERROR(AuditStatus)) {
+                LocalPrint(L"SELECTOS_AUDIT_FAIL_OPEN status=%r\\r\\n", AuditStatus);
+            } else {
+                LocalPrint(L"SELECTOS_AUDIT_POST_ACCEPTED\\r\\n");
+            }
+#endif
         }
         Status = LaunchEntry(ImageHandle, &Entries[Selection - 1]);
         if (Status == EFI_SECURITY_VIOLATION) {
