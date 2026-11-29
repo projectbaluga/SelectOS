@@ -495,13 +495,13 @@ static VOID AuditCollectSmbios(SELECTOS_SMBIOS_INVENTORY *inventory) {
         if (AuditGuidEqual(&entry->VendorGuid, &SelectOSSmbiosGuid)) {
             UINTN entryLength, tableLength;
             UINT32 tableAddress;
+            entryLength = point[5];
+            if (entryLength < 31 || entryLength > 64) continue;
             if (point[0] != '_' || point[1] != 'S' || point[2] != 'M' ||
                 point[3] != '_' || point[16] != '_' || point[17] != 'D' ||
                 point[18] != 'M' || point[19] != 'I' || point[20] != '_')
                 continue;
-            entryLength = point[5];
-            if (entryLength < 31 || entryLength > 64 ||
-                !AuditChecksumValid(point, entryLength) ||
+            if (!AuditChecksumValid(point, entryLength) ||
                 !AuditChecksumValid(point + 16, 15)) continue;
             tableLength = (UINTN)point[22] | ((UINTN)point[23] << 8);
             tableAddress = (UINT32)point[24] |
