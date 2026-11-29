@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -41,7 +42,7 @@ func migrateNativeAudits(db *sql.DB) error {
 }
 
 func validNativeAudit(in nativeAuditPayload) bool {
-	if !validDeviceID(in.DeviceID) || len(in.AuditID) < 8 || len(in.AuditID) > 80 ||
+	if !validDeviceID(in.DeviceID) || !validNativeAuditID(in.AuditID) ||
 		in.CollectedAt.IsZero() || in.CollectedAt.Before(time.Date(2020,1,1,0,0,0,0,time.UTC)) ||
 		in.CPUCores < 0 || in.CPUCores > 4096 {
 		return false
@@ -50,6 +51,14 @@ func validNativeAudit(in nativeAuditPayload) bool {
 		if len(value) > 256 { return false }
 	}
 	return len(in.Disks) <= 128 && len(in.BootEntries) <= 64
+}
+
+func validNativeAuditID(value string) bool {
+	if len(value) < 8 || len(value) > 80 { return false }
+	for _, ch := range value {
+		if !(ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' || ch == '.') { return false }
+	}
+	return true
 }
 
 func (s *Server) receiveNativeAudit(w http.ResponseWriter, r *http.Request) {
@@ -64,6 +73,11 @@ func (s *Server) receiveNativeAudit(w http.ResponseWriter, r *http.Request) {
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64*1024))
 	if decoder.Decode(&in) != nil || !validNativeAudit(in) {
 		write(w, http.StatusBadRequest, response{"error":"invalid native audit payload"})
+		return
+	}
+	var trailing any
+	if err := decoder.Decode(&trailing); err != io.EOF {
+		write(w, http.StatusBadRequest, response{"error":"invalid trailing JSON data"})
 		return
 	}
 	payload, err := json.Marshal(in)
