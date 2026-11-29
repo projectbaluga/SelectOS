@@ -397,6 +397,8 @@ def main():
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "no-network", None)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
+                     "unreachable", None)
+            run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "timeout", timeout_server)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "malformed-config", None)
