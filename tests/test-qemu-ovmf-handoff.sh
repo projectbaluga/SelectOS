@@ -45,14 +45,18 @@ build_efi() {
   gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \
     -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
     -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \
-    -DEFI_FUNCTION_WRAPPER "${extra_flags[@]}" -c "$src" -o "$WORK/$name.o"
+    -DEFI_FUNCTION_WRAPPER -I"$ROOT/src/uefi" "${extra_flags[@]}" -c "$src" -o "$WORK/$name.o"
   ld -nostdlib -znocombreloc -T "$LDS" -shared -Bsymbolic \
-    "$CRT" "$WORK/$name.o" -L"$LIBDIR" -lefi -lgnuefi -o "$WORK/$name.so"
+    "$CRT" "$WORK/$name.o" $([[ "$name" == "boot-manager" ]] && printf "%s" "$WORK/native-audit.o") -L"$LIBDIR" -lefi -lgnuefi -o "$WORK/$name.so"
   objcopy -j .text -j .sdata -j .data -j .dynamic -j .dynsym \
     -j .rel -j .rela -j .reloc -I elf64-x86-64 -O efi-app-x86_64 \
     "$WORK/$name.so" "$out"
   file "$out" | grep -q 'PE32+.*EFI.*application.*x86-64'
 }
+gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol -I"$ROOT/src/uefi" \
+  -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
+  -march=x86-64 -mtune=generic -mno-sse4.1 -mno-sse4.2 -mno-avx -mno-avx2 \
+  -DEFI_FUNCTION_WRAPPER -c "$ROOT/src/uefi/native-audit.c" -o "$WORK/native-audit.o"
 build_efi "$ROOT/src/uefi/boot-manager.c" "$WORK/selectos.efi" boot-manager
 build_efi "$ROOT/tests/uefi-handoff-child.c" "$WORK/grubx64.efi" handoff-child
 
