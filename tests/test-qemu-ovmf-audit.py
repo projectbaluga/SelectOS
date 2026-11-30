@@ -231,7 +231,8 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     run(["mcopy", "-i", str(image), str(manager), "::/EFI/SelectOS/selectos.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/ubuntu/grubx64.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/debian/grubx64.efi"])
-    run(["mcopy", "-i", str(image), str(child), "::/EFI/Microsoft/Boot/bootmgfw.efi"])
+    if scenario == "ui-config":
+        run(["mcopy", "-i", str(image), str(child), "::/EFI/Microsoft/Boot/bootmgfw.efi"])
     run(["mcopy", "-i", str(image), str(config_file), "::/EFI/SelectOS/native-audit.conf"])
     if scenario == "ui-config":
         menu_config = {
@@ -375,8 +376,10 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
             if smbios.get("type2", {}).get("manufacturer") != "SelectOS-Test-Board":
                 raise RuntimeError("SMBIOS Type 2 manufacturer was not inventoried")
             entries = payload.get("boot_entries", [])
-            if not entries or entries[0].get("label") != "Ubuntu (GRUB)" or \
-                    entries[0].get("path") != "\\EFI\\ubuntu\\grubx64.efi" or \
+            expected_label = "Debian Test" if scenario == "ui-config" else "Ubuntu (GRUB)"
+            expected_path = "\\\\EFI\\\\debian\\\\grubx64.efi" if scenario == "ui-config" else "\\\\EFI\\\\ubuntu\\\\grubx64.efi"
+            if not entries or entries[0].get("label") != expected_label or \
+                    entries[0].get("path") != expected_path or \
                     entries[0].get("selected") is not True:
                 raise RuntimeError(f"Selected boot entry not recorded correctly: {entries!r}")
         elif scenario == "timeout":
