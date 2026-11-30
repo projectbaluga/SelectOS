@@ -305,14 +305,19 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
 
         wait_for_serial(proc, serial_log, "SELECTOS_SCAN_ENTRIES_FOUND")
         wait_for_serial(proc, serial_log, "Enter entry number")
+        menu_output = serial_log.read_text(errors="replace")
         if scenario == "ui-config":
-            if "Configured SelectOS" not in serial_log.read_text(errors="replace") or \
-                    "Debian Test" not in serial_log.read_text(errors="replace") or \
-                    "Ubuntu Test" not in serial_log.read_text(errors="replace"):
+            if "Configured SelectOS" not in menu_output or "Debian Test" not in menu_output or \
+                    "Ubuntu Test" not in menu_output:
                 raise RuntimeError("Configured brand or ordered OS names were not rendered")
-            if "Windows Boot Manager" in serial_log.read_text(errors="replace"):
+            if "Windows Boot Manager" in menu_output:
                 raise RuntimeError("select.json hide rule did not hide Windows")
+            if "SELECTOS_MENU_DEFAULT_SELECTION=2" not in menu_output:
+                raise RuntimeError("select.json default did not preselect the ordered Ubuntu entry")
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey up"})
+        elif scenario in ("success", "malformed-config"):
+            if "SelectOS" not in menu_output or "Multi-boot Selector" not in menu_output or "Broken" in menu_output:
+                raise RuntimeError("Missing/malformed select.json did not use branded fallback")
         else:
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey 1"})
         time.sleep(0.3)
