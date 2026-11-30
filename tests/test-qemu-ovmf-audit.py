@@ -111,7 +111,8 @@ def build_efi(work):
     child_obj = work / "handoff-child.o"
     run(common + ["-DSELECTOS_QEMU_TEST_DIAGNOSTICS", "-c",
                   str(ROOT / "src/uefi/boot-manager.c"), "-o", str(manager_obj)])
-    run(common + ["-c", str(ROOT / "src/uefi/native-audit.c"), "-o", str(audit_obj)])
+    run(common + ["-DSELECTOS_QEMU_TEST_DIAGNOSTICS", "-c",
+                  str(ROOT / "src/uefi/native-audit.c"), "-o", str(audit_obj)])
     run(common + ["-c", str(ROOT / "tests/uefi-handoff-child.c"), "-o", str(child_obj)])
 
     def link(obj, name, extra=()):
