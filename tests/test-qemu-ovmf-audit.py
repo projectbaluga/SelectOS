@@ -333,7 +333,8 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
             if "Show All SelectOS" not in menu_output or "Fedora (shim)" not in menu_output:
                 raise RuntimeError("show_all_entries did not include unconfigured discovered loaders")
         elif scenario in ("success", "malformed-config"):
-            if "SelectOS" not in menu_output or "Multi-boot Selector" not in menu_output or "Broken" in menu_output:
+            if "SelectOS" not in menu_output or "Multi-boot Selector" not in menu_output or \
+                    "Ubuntu (GRUB)" not in menu_output or "Broken" in menu_output:
                 raise RuntimeError("Missing/malformed select.json did not use branded fallback")
         else:
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey 1"})
