@@ -2,6 +2,40 @@
 
 Lightweight UEFI multi-boot selector transitioning from the bundled legacy Gate/Gbox runtime toward a native SelectOS runtime.
 
+## How it works
+
+Think of SelectOS as a receptionist in a lobby: it welcomes you, checks which destinations are available, asks where you want to go, records a brief visit report, and then directs you to that destination.
+
+1. **Welcome:** When the computer powers on and starts the SelectOS UEFI manager, SelectOS greets you with its boot menu.
+2. **Check the available destinations:** It looks through UEFI-readable filesystems for a known, supported operating-system loader. This is a read-only check; it does not install or change an operating system.
+3. **Show the choices:** SelectOS displays the loaders it found as a numbered menu. You choose one by entering its number.
+4. **Send one brief audit report:** After a valid choice, SelectOS makes one attempt to send a read-only startup report to the locally deployed Control Center over the local network. The report describes the boot and selected loader. This is fail-open: if the Control Center is unavailable or the report cannot be sent, boot still continues. The HTTP wait is bounded by a 5-second timeout per request/response operation (with a bounded cancellation-cleanup grace period).
+5. **Hand over control:** SelectOS starts the loader you chose and hands control to that operating system.
+
+### What it deliberately does NOT do
+
+- **No login:** SelectOS does not ask you to sign in before choosing an operating system.
+- **No internet:** The audit is intended for the local Control Center on your LAN; internet access is not required.
+- **No NVRAM or disk changes:** The normal scan and audit flow does not change firmware boot settings or write to disk. (Builds with test diagnostics enabled can write a diagnostic log.)
+- **No repeated reports:** It attempts only one audit report per SelectOS manager run, not a recurring heartbeat or continuous stream of reports.
+
+**In one sentence:** SelectOS is a simple UEFI receptionist that shows the operating systems it can find, makes one best-effort local audit report, and then starts the one you choose.
+
+![How SelectOS works](docs/images/how-it-works.png)
+<!-- Illustration placeholder: generate this image separately. -->
+
+```mermaid
+flowchart TD
+    A["Power on: SelectOS greets the user"] --> B["Read-only scan for installed OS loaders"]
+    B --> C["Show numbered menu"]
+    C --> D["User chooses an OS"]
+    D --> E["Attempt one audit report to local Control Center"]
+    E --> F{"Control Center responds?"}
+    F -->|"Yes"| G["Continue boot"]
+    F -->|"No: fail open"| G
+    G --> H["Hand off to the chosen OS"]
+```
+
 **Authentication decision:** central authentication is deferred. Boot and local OS selection must not depend on the Debian auth server, PostgreSQL, LAN, or internet access.
 
 > **Legacy limitation:** the compatibility image still uses the prebuilt Gate/Gbox initramfs from `gate-test.img.gz`, including its old login/UI behavior. Its complete source and reproducible build recipe are not available, so that image is not the login-free release. See [the migration plan](docs/NO-LOGIN-MIGRATION.md).
