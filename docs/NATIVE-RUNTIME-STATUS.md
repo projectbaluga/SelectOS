@@ -51,6 +51,7 @@ bash tests/test-native-efi-menu.sh
 bash tests/test-native-recovery.sh
 bash tests/test-uefi-loader.sh
 bash tests/test-qemu-ovmf-handoff.sh
+python3 tests/test-qemu-ovmf-audit.py
 bash tests/test-qemu-native-image-boot.sh
 sudo bash tests/test-native-reproducibility.sh
 ```
