@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="820" viewBox="0 0 1280 820" role="img" aria-labelledby="title desc">
+<title id="title">SelectOS features</title><desc id="desc">Annotated architecture overview of SelectOS features surrounding a dark terminal boot menu.</desc>
+<defs><linearGradient id="bg" x2="0" y2="1"><stop stop-color="#101a25"/><stop offset="1" stop-color="#080d13"/></linearGradient></defs>
+<rect width="1280" height="820" rx="22" fill="#070b10"/><rect x="18" y="18" width="1244" height="784" rx="14" fill="url(#bg)" stroke="#304352" stroke-width="2"/>
+<text x="64" y="82" fill="#e6f0f6" font-family="ui-monospace,monospace" font-size="28" font-weight="700">SELECTOS / WHAT HAPPENS AT BOOT</text>
+<text x="64" y="114" fill="#8299a8" font-family="ui-monospace,monospace" font-size="16">A small UEFI selector · local-first · fail-open by design</text>
+<!-- central terminal -->
+<rect x="300" y="170" width="680" height="470" rx="12" fill="#080e14" stroke="#3a5969" stroke-width="2"/>
+<rect x="300" y="170" width="680" height="42" rx="12" fill="#1b2b37"/><path d="M300 200h680v12H300z" fill="#1b2b37"/>
+<circle cx="324" cy="191" r="5" fill="#ef6b64"/><circle cx="343" cy="191" r="5" fill="#e4b85d"/><circle cx="362" cy="191" r="5" fill="#63bd85"/>
+<g font-family="ui-monospace,monospace" font-size="17">
+<text x="340" y="252" fill="#8fe3b1">SelectOS UEFI Boot Manager — experimental</text>
+<text x="340" y="291" fill="#c9d8e2">Scanning UEFI-readable filesystem volumes...</text>
+<text x="340" y="342" fill="#c9d8e2">Available operating-system loaders:</text>
+<rect x="326" y="360" width="628" height="42" rx="4" fill="#183044"/><text x="346" y="387" fill="#f2f7fa">1) Windows Boot Manager</text>
+<text x="346" y="432" fill="#c9d8e2">2) Ubuntu (GRUB)</text><text x="346" y="477" fill="#c9d8e2">3) Debian (GRUB)</text><text x="346" y="522" fill="#c9d8e2">4) Fedora (shim)</text><text x="346" y="567" fill="#c9d8e2">5) openSUSE (shim)</text>
+<text x="340" y="615" fill="#a8e8c1">Enter entry number, or q to return to GRUB: _</text>
+</g>
+<!-- connectors -->
+<g fill="none" stroke="#4c8790" stroke-width="2"><path d="M300 270H244V226H220"/><path d="M980 280h56v-52h24"/><path d="M980 390h56v22h24"/><path d="M980 510h56v34h24"/><path d="M640 640v48"/></g>
+<g fill="#8fe3b1"><circle cx="300" cy="270" r="5"/><circle cx="980" cy="280" r="5"/><circle cx="980" cy="390" r="5"/><circle cx="980" cy="510" r="5"/><circle cx="640" cy="640" r="5"/></g>
+<!-- callouts -->
+<g font-family="ui-monospace,monospace">
+<rect x="58" y="170" width="186" height="112" rx="8" fill="#13251f" stroke="#32694c"/><text x="76" y="201" fill="#a8e8c1" font-size="16" font-weight="700">01 / DISCOVERY</text><text x="76" y="230" fill="#d8e6df" font-size="15">Multi-OS scan</text><text x="76" y="254" fill="#9ab5a7" font-size="13">Read-only allowlist</text>
+<rect x="1060" y="170" width="174" height="116" rx="8" fill="#13251f" stroke="#32694c"/><text x="1076" y="201" fill="#a8e8c1" font-size="15" font-weight="700">02 / AUDIT</text><text x="1076" y="230" fill="#d8e6df" font-size="14">One-time LAN</text><text x="1076" y="253" fill="#d8e6df" font-size="14">report · fail-open</text><text x="1076" y="273" fill="#9ab5a7" font-size="12">Control Center</text>
+<rect x="1060" y="352" width="174" height="116" rx="8" fill="#172332" stroke="#42617a"/><text x="1076" y="383" fill="#a8c9e3" font-size="15" font-weight="700">03 / SIMPLE</text><text x="1076" y="412" fill="#d8e6df" font-size="14">No login</text><text x="1076" y="435" fill="#d8e6df" font-size="14">No internet</text>
+<rect x="1060" y="500" width="174" height="116" rx="8" fill="#172332" stroke="#42617a"/><text x="1076" y="531" fill="#a8c9e3" font-size="15" font-weight="700">04 / TRUST</text><text x="1076" y="560" fill="#d8e6df" font-size="14">Secure Boot-aware</text><text x="1076" y="583" fill="#d8e6df" font-size="14">handoff</text>
+<rect x="430" y="688" width="420" height="76" rx="8" fill="#282316" stroke="#806b3c"/><text x="452" y="718" fill="#f0d28b" font-size="16" font-weight="700">05 / RECOVERY</text><text x="452" y="744" fill="#e2d8bd" font-size="15">Separate recovery UKI option in Native GRUB</text>
+</g>
+<text x="64" y="770" fill="#637b8b" font-family="ui-monospace,monospace" font-size="13">Illustrative feature overview · not a live firmware capture</text>
+</svg>
