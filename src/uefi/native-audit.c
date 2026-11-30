@@ -1225,8 +1225,8 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
 #endif
     if (EFI_ERROR(context->ResponseToken.Status)) {
         status = context->ResponseToken.Status;
-    } else if (context->ResponseData.StatusCode < 200 ||
-               context->ResponseData.StatusCode >= 300) {
+    } else if (context->ResponseData.StatusCode < SELECTOS_HTTP_STATUS_200_OK ||
+               context->ResponseData.StatusCode > SELECTOS_HTTP_STATUS_206_PARTIAL_CONTENT) {
         status = EFI_PROTOCOL_ERROR;
     } else {
         status = EFI_SUCCESS;
