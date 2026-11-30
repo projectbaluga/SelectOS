@@ -91,8 +91,6 @@ typedef struct {
     SELECTOS_SERVICE_BINDING *ServiceBinding;
     SELECTOS_DHCP4_PROTOCOL *Dhcp;
     EFI_HANDLE Child;
-    EFI_EVENT Event;
-    volatile BOOLEAN Done;
     BOOLEAN Configured;
     BOOLEAN Started;
     UINT32 DiscoverTimeout[2];
@@ -765,7 +763,6 @@ static BOOLEAN AuditDestroyDhcp4(SELECTOS_DHCP4_CONTEXT *context) {
         if (EFI_ERROR(status)) return FALSE;
         context->Configured = FALSE;
     }
-    AuditCloseEvent(&context->Event);
     if (context->Child != NULL && context->ServiceBinding != NULL &&
         context->ServiceBinding->DestroyChild != NULL) {
         status = uefi_call_wrapper(context->ServiceBinding->DestroyChild, 2,
@@ -820,14 +817,6 @@ static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
         return EFI_UNSUPPORTED;
     }
 
-    status = uefi_call_wrapper(BS->CreateEvent, 5, EVT_NOTIFY_SIGNAL,
-                               TPL_CALLBACK, AuditHttpEventNotify,
-                               (VOID *)&context->Done, &context->Event);
-    if (EFI_ERROR(status)) {
-        (VOID)AuditDestroyDhcp4(context);
-        return status;
-    }
-
     SetMem(&config, sizeof(config), 0);
     context->DiscoverTimeout[0] = 1;
     context->DiscoverTimeout[1] = 1;
@@ -846,21 +835,19 @@ static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
     }
     context->Configured = TRUE;
 
+    /* With a NULL completion event UEFI Start() waits for Dhcp4Bound or
+     * abort. The explicit discover/request timer arrays above bound that wait.
+     */
+    AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_STARTING\r\n");
     status = uefi_call_wrapper(context->Dhcp->Start, 2,
-                               context->Dhcp, context->Event);
+                               context->Dhcp, NULL);
     if (EFI_ERROR(status)) {
         AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_START_FAILED\r\n");
-        AuditDestroyDhcp4(context);
+        (VOID)AuditDestroyDhcp4(context);
         return status;
     }
     context->Started = TRUE;
     AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_STARTED\r\n");
-
-    if (!AuditWaitToken(NULL, &context->Done, 6000)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_TIMEOUT\r\n");
-        (VOID)AuditDestroyDhcp4(context);
-        return EFI_TIMEOUT;
-    }
     SetMem(&mode, sizeof(mode), 0);
     status = uefi_call_wrapper(context->Dhcp->GetModeData, 2,
                                context->Dhcp, &mode);
