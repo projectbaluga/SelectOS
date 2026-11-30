@@ -48,7 +48,7 @@ build_efi() {
     -DEFI_FUNCTION_WRAPPER -I"$ROOT/src/uefi" "${extra_flags[@]}" -c "$src" -o "$WORK/$name.o"
   ld -nostdlib -znocombreloc -T "$LDS" -shared -Bsymbolic \
     "$CRT" "$WORK/$name.o" $([[ "$name" == "boot-manager" ]] && printf "%s" "$WORK/native-audit.o") -L"$LIBDIR" -lefi -lgnuefi -o "$WORK/$name.so"
-  objcopy -j .text -j .sdata -j .data -j .dynamic -j .dynsym \
+  objcopy -j .text -j .rodata -j .sdata -j .data -j .dynamic -j .dynsym \
     -j .rel -j .rela -j .reloc -I elf64-x86-64 -O efi-app-x86_64 \
     "$WORK/$name.so" "$out"
   file "$out" | grep -q 'PE32+.*EFI.*application.*x86-64'
