@@ -2,9 +2,9 @@
 
 Lightweight UEFI multi-boot selector transitioning from the bundled legacy Gate/Gbox runtime toward a native SelectOS runtime.
 
-![SelectOS UEFI boot menu preview](docs/images/preview.svg)
+![Rendering of the actual SelectOS UEFI console menu](docs/images/preview.svg)
 
-![SelectOS feature overview](docs/images/features.svg)
+*Rendering of the actual text-mode console output from `src/uefi/boot-manager.c`; not a live QEMU screenshot.*
 
 ## How it works
 
