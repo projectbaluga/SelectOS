@@ -40,6 +40,7 @@ type nativeAuditPayload struct {
 	DeviceID       string            `json:"device_id"`
 	AuditID        string            `json:"audit_id"`
 	CollectedAt    time.Time         `json:"collected_at"`
+	TimeZoneKnown  bool              `json:"time_zone_known"`
 	Manufacturer   string            `json:"manufacturer"`
 	Model          string            `json:"model"`
 	FirmwareVendor string            `json:"firmware_vendor"`
