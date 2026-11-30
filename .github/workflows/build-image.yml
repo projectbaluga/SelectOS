@@ -8,6 +8,158 @@ permissions:
   actions: write
 
 jobs:
+
+  inspect-initramfs:
+    name: Inspect legacy initramfs
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install inspection dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cpio file gzip xz-utils zstd lz4 initramfs-tools-core util-linux
+
+      - name: Extract and inspect GATE.IMG
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+
+          SOURCE="selectos-source.img.gz"
+          [[ -s "$SOURCE" ]] || { echo "::error::Missing repository source image: $SOURCE"; exit 1; }
+          gzip -t "$SOURCE"
+
+          WORK="$(mktemp -d "$RUNNER_TEMP/initramfs-inspect.XXXXXX")"
+          LOOP=""
+          cleanup() {
+            if [[ -n "$LOOP" ]]; then
+              sudo umount "$WORK/source" 2>/dev/null || true
+              sudo losetup -d "$LOOP" 2>/dev/null || true
+            fi
+          }
+          trap cleanup EXIT
+
+          mkdir -p "$WORK/source" "$WORK/extracted"
+          echo "Decompressing source disk image..."
+          gzip -dc "$SOURCE" > "$WORK/source.img"
+          LOOP="$(sudo losetup --find --show --partscan "$WORK/source.img")"
+
+          PART="${LOOP}p1"
+          for attempt in {1..10}; do
+            [[ -b "$PART" ]] && break
+            sleep 1
+          done
+          [[ -b "$PART" ]] || { echo "::error::Could not find source image partition $PART"; exit 1; }
+
+          echo "Mounting partition 1 read-only..."
+          sudo mount -o ro "$PART" "$WORK/source"
+          sudo test -s "$WORK/source/BOOT/GATE.IMG"
+          sudo cp "$WORK/source/BOOT/GATE.IMG" "$WORK/GATE.IMG"
+          sudo chown "$USER:$USER" "$WORK/GATE.IMG"
+
+          echo "===== GATE.IMG file identification ====="
+          file "$WORK/GATE.IMG"
+          echo "===== GATE.IMG header ====="
+          od -An -tx1 -N32 "$WORK/GATE.IMG"
+
+          # Try each likely initramfs representation in a clean directory. A
+          # successful unpack must produce at least one filesystem entry.
+          unpacked=0
+          try_cpio_stream() {
+            local label="$1"
+            shift
+            local dest="$WORK/extracted"
+            rm -rf "$dest"
+            mkdir -p "$dest"
+            echo "===== Trying $label cpio extraction ====="
+            if ( cd "$dest" && "$@" < "$WORK/GATE.IMG" ); then
+              :
+            fi
+          }
+
+          # gzip-compressed cpio (the common initramfs format)
+          rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
+          echo "===== Trying gzip -dc | cpio ====="
+          if ( set -o pipefail; gzip -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
+            unpacked=1
+          fi
+
+          # initramfs-tools can recognize multi-segment initramfs images.
+          if [[ "$unpacked" -eq 0 ]] && command -v unmkinitramfs >/dev/null 2>&1; then
+            rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
+            echo "===== Trying unmkinitramfs ====="
+            if unmkinitramfs "$WORK/GATE.IMG" "$WORK/extracted" 2>&1; then
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            fi
+          fi
+
+          # Try other common compressed cpio variants.
+          for compressor in xz zstd lz4; do
+            [[ "$unpacked" -eq 0 ]] || break
+            rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
+            echo "===== Trying $compressor -dc | cpio ====="
+            if ( set -o pipefail; "$compressor" -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
+              unpacked=1
+            fi
+          done
+
+          # lsinitramfs is a useful format probe/listing fallback; it does not
+          # itself extract files, so retain its output in the Actions log.
+          if [[ "$unpacked" -eq 0 ]] && command -v lsinitramfs >/dev/null 2>&1; then
+            echo "===== Trying lsinitramfs listing ====="
+            lsinitramfs "$WORK/GATE.IMG" 2>&1 || true
+          fi
+
+          if [[ "$unpacked" -eq 0 ]]; then
+            echo "::error::Could not unpack GATE.IMG with gzip/cpio, unmkinitramfs, xz, zstd, or lz4."
+            exit 1
+          fi
+
+          ROOT="$WORK/extracted"
+          echo "===== Extraction succeeded; top-level contents ====="
+          find "$ROOT" -maxdepth 3 -print | sort
+
+          cd "$ROOT"
+          echo "===== Executable files ====="
+          find . -type f -executable -print
+
+          echo "===== Gbox/login/config keyword search ====="
+          grep -RinE 'gbox|login|account|domain|auth|sign.?in' . --exclude='*.so' 2>&1 || true
+
+          echo "===== gate.json / gate.marker references ====="
+          grep -RinE 'gate\.json|gate\.marker' . 2>&1 || true
+
+          echo "===== Executable strings matching authentication keywords ====="
+          while IFS= read -r -d '' executable; do
+            echo "----- strings: $executable -----"
+            strings "$executable" 2>/dev/null | grep -iE 'gbox|login|account|domain|authentication|sign in' || true
+          done < <(find . -type f -executable -print0)
+
+          echo "===== /init contents ====="
+          if [[ -f ./init ]]; then
+            cat ./init
+          else
+            echo "No ./init file at extraction root."
+          fi
+
+          echo "===== Startup scripts under /bin, /sbin, /etc/init.d ====="
+          find ./bin ./sbin ./etc/init.d -type f 2>/dev/null | sort | while IFS= read -r script; do
+            echo "----- $script -----"
+            case "$script" in
+              *.sh|*/init.d/*|*/rc*|*/S[0-9][0-9]*)
+                cat "$script" 2>/dev/null || true
+                ;;
+              *)
+                if file "$script" | grep -qiE 'script|text'; then
+                  cat "$script" 2>/dev/null || true
+                fi
+                ;;
+            esac
+          done
+
+          echo "===== Inspection complete (read-only; no image/build outputs modified) ====="
+
   build:
     name: Build bootable image
     runs-on: ubuntu-latest
