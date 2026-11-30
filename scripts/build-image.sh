@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-# SelectOS image builder. The legacy Gate initramfs is retained as the runtime
-# for this rebrand; its on-disk compatibility names are gate.img/gate.json/
-# gate.marker internally. The image filenames and visible branding are SelectOS.
+# SelectOS image builder. The prebuilt legacy initramfs is retained as the
+# SelectOS runtime; its on-disk compatibility names are gate.img/gate.json/
+# gate.marker internally and remain frozen for runtime compatibility.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DIST="${ROOT}/dist"
 IMG="${DIST}/SelectOS.img"
@@ -83,9 +83,9 @@ cp "$ROOT/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/"
 cp "$ROOT/boot/vmlinuz" "$ROOT/boot/select.img" "$MNT/boot/"
 cp "$ROOT/boot/grub/grub.cfg" "$MNT/boot/grub/"
 
-# The legacy initramfs explicitly loads /gate.json and searches for
-# /sys/class/block/esp/gate.marker. Keep these internal compatibility names
-# while the boot menu, image label, and JSON brand use SelectOS.
+# Legacy runtime compatibility requires /gate.json and /gate.marker.
+# Keep these frozen on-disk names while the boot menu, image label, and JSON
+# brand use SelectOS.
 cp "$ROOT/config/select.json" "$MNT/gate.json"
 
 if compgen -G "$ROOT/icons/*" >/dev/null; then
