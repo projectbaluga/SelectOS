@@ -1,33 +1,15 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="760" viewBox="0 0 1280 760" role="img" aria-labelledby="title desc">
-  <title id="title">SelectOS UEFI Boot Manager preview</title>
-  <desc id="desc">Dark UEFI text console showing SelectOS scanning filesystems and a numbered list of discovered operating-system loaders.</desc>
-  <defs>
-    <linearGradient id="bg" x2="0" y2="1"><stop stop-color="#101923"/><stop offset="1" stop-color="#080d13"/></linearGradient>
-    <filter id="glow"><feGaussianBlur stdDeviation="5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-  </defs>
-  <rect width="1280" height="760" rx="22" fill="#05090e"/>
-  <rect x="18" y="18" width="1244" height="724" rx="14" fill="url(#bg)" stroke="#304352" stroke-width="2"/>
-  <rect x="18" y="18" width="1244" height="48" rx="14" fill="#1a2834"/>
-  <path d="M18 52h1244v14H18z" fill="#1a2834"/>
-  <circle cx="48" cy="42" r="7" fill="#ef6b64"/><circle cx="72" cy="42" r="7" fill="#e4b85d"/><circle cx="96" cy="42" r="7" fill="#63bd85"/>
-  <text x="640" y="48" text-anchor="middle" fill="#9fb2c1" font-family="ui-monospace,monospace" font-size="16" letter-spacing="2">UEFI CONSOLE  /  SELECTOS</text>
-  <g font-family="ui-monospace,SFMono-Regular,Consolas,monospace" font-size="25">
-    <text x="82" y="132" fill="#8fe3b1" filter="url(#glow)">SelectOS UEFI Boot Manager — experimental</text>
-    <text x="82" y="168" fill="#527263">===========================================</text>
-    <text x="82" y="224" fill="#d3e2ec">Scanning UEFI-readable filesystem volumes...</text>
-    <circle cx="90" cy="278" r="5" fill="#8fe3b1"/>
-    <text x="112" y="286" fill="#8fe3b1" font-size="19">SCAN COMPLETE · 6 SUPPORTED LOADERS FOUND</text>
-    <text x="82" y="346" fill="#d3e2ec">Available operating-system loaders:</text>
-    <rect x="68" y="372" width="1144" height="52" rx="5" fill="#183044" stroke="#37627a"/>
-    <text x="96" y="392" fill="#f2f7fa">1) Windows Boot Manager</text><text x="690" y="407" fill="#7796a8" font-size="18">\EFI\Microsoft\Boot\bootmgfw.efi</text>
-    <text x="96" y="436" fill="#d3e2ec">2) Ubuntu (GRUB)</text><text x="690" y="458" fill="#7796a8" font-size="18">\EFI\ubuntu\grubx64.efi</text>
-    <text x="96" y="480" fill="#d3e2ec">3) Debian (GRUB)</text><text x="690" y="509" fill="#7796a8" font-size="18">\EFI\debian\grubx64.efi</text>
-    <text x="96" y="524" fill="#d3e2ec">4) Fedora (shim)</text><text x="690" y="560" fill="#7796a8" font-size="18">\EFI\fedora\shimx64.efi</text>
-    <text x="96" y="568" fill="#d3e2ec">5) openSUSE (shim)</text><text x="690" y="611" fill="#7796a8" font-size="18">\EFI\opensuse\shim.efi</text>
-    <text x="96" y="612" fill="#d3e2ec">6) systemd-boot</text><text x="690" y="662" fill="#7796a8" font-size="18">\EFI\systemd\systemd-bootx64.efi</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720" role="img" aria-labelledby="title desc">
+  <title id="title">Rendering of the SelectOS UEFI console menu</title>
+  <desc id="desc">Plain text-mode rendering of the SelectOS UEFI boot manager output using the Ubuntu GRUB loader present in the QEMU handoff test fixture.</desc>
+  <rect width="1280" height="720" fill="#000000"/>
+  <g fill="#c0c0c0" font-family="monospace" font-size="22" font-weight="400">
+    <text x="64" y="92">SelectOS UEFI Boot Manager — experimental</text>
+    <text x="64" y="124">===========================================</text>
+    <text x="64" y="188">Scanning UEFI-readable filesystem volumes...</text>
+    <text x="64" y="252">Available operating-system loaders:</text>
+    <text x="64" y="284">  1) Ubuntu (GRUB) — \EFI\ubuntu\grubx64.efi</text>
+    <text x="64" y="348">Firmware Secure Boot policy remains in force.</text>
+    <text x="64" y="380">SelectOS does not bypass image signature checks.</text>
+    <text x="64" y="444">Enter entry number, or q to return to GRUB:</text>
   </g>
-  <text x="82" y="648" fill="#91a7b5" font-family="ui-monospace,monospace" font-size="17">Firmware Secure Boot policy remains in force.</text>
-  <text x="82" y="675" fill="#91a7b5" font-family="ui-monospace,monospace" font-size="17">SelectOS does not bypass image signature checks.</text>
-  <rect x="68" y="688" width="1144" height="38" rx="5" fill="#10251e" stroke="#32694c"/>
-  <text x="88" y="714" fill="#a8e8c1" font-family="ui-monospace,monospace" font-size="19">Enter entry number, or q to return to GRUB: <tspan fill="#f4d27b">_</tspan></text>
 </svg>
