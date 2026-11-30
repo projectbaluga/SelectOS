@@ -133,6 +133,8 @@ typedef struct {
     CHAR8 TokenHeader[SELECTOS_AUDIT_TOKEN_MAX];
     VOID *Body;
     UINTN BodyLength;
+    VOID *ResponseBody;
+    UINTN ResponseBodyCapacity;
 } SELECTOS_HTTP_CONTEXT;
 
 static BOOLEAN AuditEqual(const CHAR8 *left, const CHAR8 *right) {
@@ -995,6 +997,8 @@ static VOID AuditDestroyHttpContext(SELECTOS_HTTP_CONTEXT *context,
     AuditCloseEvent(&context->ResponseEvent);
     if (context->Body != NULL)
         uefi_call_wrapper(BS->FreePool, 1, context->Body);
+    if (context->ResponseBody != NULL)
+        uefi_call_wrapper(BS->FreePool, 1, context->ResponseBody);
     uefi_call_wrapper(BS->FreePool, 1, context);
 }
 
@@ -1176,8 +1180,19 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         return status;
     }
 
+    context->ResponseBodyCapacity = 2048;
+    status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
+                               context->ResponseBodyCapacity,
+                               &context->ResponseBody);
+    if (EFI_ERROR(status) || context->ResponseBody == NULL) {
+        AuditDestroyHttpContext(context, TRUE);
+        return EFI_OUT_OF_RESOURCES;
+    }
+    SetMem(context->ResponseBody, context->ResponseBodyCapacity, 0);
     context->ResponseData.StatusCode = 0;
     context->ResponseMessage.Data.Response = &context->ResponseData;
+    context->ResponseMessage.Body = context->ResponseBody;
+    context->ResponseMessage.BodyLength = context->ResponseBodyCapacity;
     context->ResponseToken.Event = context->ResponseEvent;
     context->ResponseToken.Status = EFI_NOT_READY;
     context->ResponseToken.Message = &context->ResponseMessage;
@@ -1201,6 +1216,11 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     }
     context->ResponseInFlight = FALSE;
     AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_COMPLETE\r\n");
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+    Print(L"SELECTOS_AUDIT_HTTP_RESPONSE_STATUS token=%r http=%u bytes=%u\\r\\n",
+          context->ResponseToken.Status, context->ResponseData.StatusCode,
+          context->ResponseMessage.BodyLength);
+#endif
     if (EFI_ERROR(context->ResponseToken.Status)) {
         status = context->ResponseToken.Status;
     } else if (context->ResponseData.StatusCode < 200 ||
