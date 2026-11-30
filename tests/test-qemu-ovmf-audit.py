@@ -307,6 +307,8 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 raise RuntimeError("Unexpected device_id in UEFI audit JSON")
             if payload.get("boot_mode") != "UEFI":
                 raise RuntimeError("Boot mode was not reported as UEFI")
+            if not isinstance(payload.get("time_zone_known"), bool):
+                raise RuntimeError("Firmware timezone confidence was not reported")
             if payload.get("manufacturer") != "SelectOS-Test-OEM":
                 raise RuntimeError(f"SMBIOS Type 1 manufacturer missing: {payload.get('manufacturer')!r}")
             if payload.get("model") != "SelectOS-QEMU-Guest":
