@@ -2,6 +2,8 @@
 set -Eeuo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SRC="$ROOT/src/uefi/boot-manager.c"
+AUDIT_SRC="$ROOT/src/uefi/native-audit.c"
+AUDIT_HEADER="$ROOT/src/uefi/native-audit-http.h"
 bash -n "$ROOT/scripts/build-uefi-loader.sh"
 if grep -Eiq 'SetVariable|GetVariable|ExitBootServices|efivarfs|BootNext' "$SRC"; then
   echo "UEFI loader must not alter firmware variables or call ExitBootServices." >&2
@@ -39,6 +41,18 @@ if grep -Eq '(^|[^[:alnum:]_])FileDevicePath[[:space:]]*\(' "$SRC"; then
   echo "UEFI loader must not depend on the distro GNU-EFI FileDevicePath helper." >&2
   exit 1
 fi
+if grep -Eiq 'SetVariable|EFI_FILE_MODE_WRITE|->[[:space:]]*Write[[:space:]]*[(]' "$AUDIT_SRC"; then
+  echo "Native audit must not write firmware variables or disk files." >&2
+  exit 1
+fi
+grep -q 'SelectOSNativeAudit' "$SRC"
+grep -q 'AuditBuildPayload' "$AUDIT_SRC"
+grep -q 'SMBIOS' "$AUDIT_SRC"
+grep -q 'SelectHttpPost' "$AUDIT_SRC"
+grep -q 'X-SelectOS-Audit-Token' "$AUDIT_SRC"
+grep -q 'SELECTOS_HTTP_TIMEOUT_MS' "$AUDIT_SRC"
+grep -q 'DestroyChild' "$AUDIT_SRC"
+grep -q 'EFI_HTTP_SERVICE_BINDING_PROTOCOL_GUID' "$AUDIT_HEADER"
 grep -q 'LoadImage' "$SRC"
 grep -q 'StartImage' "$SRC"
 grep -q 'EFI_SECURITY_VIOLATION' "$SRC"

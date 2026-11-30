@@ -1,6 +1,6 @@
 # QEMU/OVMF Native boot validation
 
-CI runs two separate UEFI tests.
+CI runs the full Native image boot test, the manager handoff test, and the Native audit sender test. The sender test also has its own lightweight `Native UEFI audit tests` workflow so it does not wait for the kernel image build.
 
 ## Full Native GPT/ESP boot
 
@@ -41,6 +41,26 @@ Run with:
 ```sh
 bash tests/test-qemu-ovmf-handoff.sh
 ```
+
+## Native UEFI audit sender
+
+`tests/test-qemu-ovmf-audit.py` builds the GNU-EFI manager and a marker child,
+then boots both under OVMF. The positive case receives a real guest-originated
+HTTP POST and asserts the POST method, `/v1/native/audits` path,
+`X-SelectOS-Audit-Token`, JSON content type/body limit, firmware and SMBIOS
+inventory, and selected boot-entry label/path. Separate boots prove the child
+still launches with no network device, an unreachable receiver, a receiver that
+delays its response past the HTTP timeout, and malformed sender configuration.
+
+Run with:
+
+```sh
+python3 tests/test-qemu-ovmf-audit.py
+```
+
+The test uses a disposable FAT32 image and does not modify persistent firmware
+variables or host disks. The test-only child writes a marker to its disposable
+FAT image to prove that the selected EFI application executed.
 
 QEMU/OVMF coverage is not a substitute for physical UEFI tests across
 firmware vendors, Secure Boot states, NVMe/SATA controllers and real OS

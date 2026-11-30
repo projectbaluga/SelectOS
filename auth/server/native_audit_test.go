@@ -4,6 +4,7 @@ import (
 	"testing"
 	"net/http"
 	"net/http/httptest"
+	"encoding/json"
 	"strings"
 	"time"
 )
@@ -22,8 +23,39 @@ func TestValidNativeAudit(t *testing.T) {
 		CPUCores: 8,
 		MemoryBytes: 16*1024*1024*1024,
 		SelectOS: "native-dev",
+		SMBIOS: nativeAuditSmbios{
+			Type0: nativeAuditSmbiosType0{Vendor: "Example BIOS", Version: "1.2.3", ReleaseDate: "11/30/2026"},
+			Type1: nativeAuditSmbiosType1{Manufacturer: "Example OEM", Product: "Example PC", Serial: "SYSTEM-1234"},
+			Type2: nativeAuditSmbiosType2{Manufacturer: "Example Board", Product: "Example Motherboard", Serial: "BOARD-1234"},
+		},
 	}
 	if !validNativeAudit(valid) { t.Fatal("expected valid one-time audit to pass") }
+}
+
+
+func TestNativeAuditPreservesSMBIOSInventory(t *testing.T) {
+	input := nativeAuditPayload{
+		DeviceID: "selectos-lab-001",
+		AuditID: "boot-2026-11-30-000001",
+		TimeZoneKnown: false,
+		CollectedAt: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC),
+		SMBIOS: nativeAuditSmbios{
+			Type0: nativeAuditSmbiosType0{Vendor: "Example BIOS", Version: "2.1", ReleaseDate: "11/30/2026"},
+			Type1: nativeAuditSmbiosType1{Manufacturer: "Example OEM", Product: "Example PC", Serial: "SYSTEM-1234"},
+			Type2: nativeAuditSmbiosType2{Manufacturer: "Example Board", Product: "Example Board Product", Serial: "BOARD-1234"},
+		},
+	}
+	encoded, err := json.Marshal(input)
+	if err != nil { t.Fatal(err) }
+	var decoded nativeAuditPayload
+	if err := json.Unmarshal(encoded, &decoded); err != nil { t.Fatal(err) }
+	if decoded.TimeZoneKnown { t.Fatal("expected unknown firmware timezone to remain unknown") }
+	if decoded.SMBIOS.Type0.Vendor != "Example BIOS" ||
+		decoded.SMBIOS.Type1.Serial != "SYSTEM-1234" ||
+		decoded.SMBIOS.Type2.Manufacturer != "Example Board" {
+		t.Fatalf("SMBIOS inventory was not preserved: %+v", decoded.SMBIOS)
+	}
+	if !validNativeAudit(decoded) { t.Fatal("expected SMBIOS audit payload to validate") }
 }
 
 func TestRejectInvalidNativeAudit(t *testing.T) {
