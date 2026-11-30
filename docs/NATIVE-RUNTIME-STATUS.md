@@ -7,7 +7,7 @@ pre-OS UEFI manager and two systemd UKIs for normal and recovery boot. It remain
 production multi-boot release.
 
 Implemented:
-- Native UEFI selector reads `\EFI\SelectOS\select.json` from its own ESP volume using bounded, read-only file access and a freestanding bounded JSON parser. Branding, loader rename/subtitle, ordering, hide rules and default selection are supported; missing/malformed configuration falls back to built-in labels.
+- Native UEFI selector reads `\EFI\SelectOS\select.json` from its own ESP volume using bounded, read-only file access and a freestanding bounded JSON parser. Branding, loader rename/subtitle, ordering, hide rules, default selection and `show_all_entries` filtering are supported; missing/malformed configuration falls back to built-in labels.
 - The native menu supports Up/Down, Enter, q/Esc, and digit-plus-Enter compatibility. The branded header and selection bar use named UEFI text palette constants.
 - The SelectOS SVG mark is rasterized to embedded 24-bit BMP assets at 64px and 128px. The manager discovers GOP without changing display mode, fills a navy background, blits the mark and draws the menu; missing GOP or graphics errors use the text-mode fallback.
 
