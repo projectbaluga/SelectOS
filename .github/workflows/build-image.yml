@@ -25,7 +25,7 @@ jobs:
         run: |
           set -Eeuo pipefail
 
-          SOURCE="gate-test.img.gz"
+          SOURCE="selectos-source.img.gz"
           [[ -s "$SOURCE" ]] || { echo "::error::Missing repository source image: $SOURCE"; exit 1; }
           gzip -t "$SOURCE"
 
