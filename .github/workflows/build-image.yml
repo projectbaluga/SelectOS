@@ -5,6 +5,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 jobs:
   build:
@@ -85,3 +86,13 @@ jobs:
           path: dist/SelectOS.img
           if-no-files-found: error
           retention-days: 14
+
+      - name: Delete finished workflow runs
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs?status=completed&per_page=100" \\
+            --jq '.workflow_runs[].id' | while read -r id; do
+              gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+            done
