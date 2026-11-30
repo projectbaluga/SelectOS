@@ -1,6 +1,6 @@
 # QEMU/OVMF Native boot validation
 
-CI runs two separate UEFI tests.
+CI runs the full Native image boot test, the manager handoff test, and the Native audit sender test. The sender test also has its own lightweight `Native UEFI audit tests` workflow so it does not wait for the kernel image build.
 
 ## Full Native GPT/ESP boot
 
