@@ -13,6 +13,12 @@
 #define SELECTOS_TEXT_ACCENT EFI_LIGHTBLUE
 #define SELECTOS_TEXT_SELECTED EFI_BLUE
 #define SELECTOS_TEXT_BACKGROUND EFI_BLUE
+#define SELECTOS_GOP_NAVY_RED 0x0b
+#define SELECTOS_GOP_NAVY_GREEN 0x14
+#define SELECTOS_GOP_NAVY_BLUE 0x30
+#define SELECTOS_GOP_SELECT_RED 0x2f
+#define SELECTOS_GOP_SELECT_GREEN 0x5f
+#define SELECTOS_GOP_SELECT_BLUE 0xe0
 #define EFI_SIMPLE_FS_GUID { 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 static EFI_GUID SimpleFsGuid = EFI_SIMPLE_FS_GUID;
 typedef struct { EFI_HANDLE Device; CHAR16 Path[128]; CHAR16 Label[64]; CHAR16 Subtitle[96]; INTN Order; } BOOT_ENTRY;
@@ -876,7 +882,7 @@ static BOOLEAN GraphicsPrepare(VOID) {
     width = SelectOSGop->Mode->Info->HorizontalResolution;
     height = SelectOSGop->Mode->Info->VerticalResolution;
     if (width < 320 || height < 200) return FALSE;
-    navy.Blue = 0x30; navy.Green = 0x14; navy.Red = 0x0b; navy.Reserved = 0;
+    navy.Blue = SELECTOS_GOP_NAVY_BLUE; navy.Green = SELECTOS_GOP_NAVY_GREEN; navy.Red = SELECTOS_GOP_NAVY_RED; navy.Reserved = 0;
     status = GraphicsFillRect(0,0,width,height,navy);
     if (EFI_ERROR(status)) return FALSE;
 #ifdef SELECTOS_BRANDING_ASSETS
@@ -902,7 +908,7 @@ static VOID GraphicsHighlight(UINTN index) {
     width = SelectOSGop->Mode->Info->HorizontalResolution;
     y = (SelectOSMenuStartRow + index) * 20;
     if (y + 18 >= SelectOSGop->Mode->Info->VerticalResolution) return;
-    blue.Blue = 0xe0; blue.Green = 0x5f; blue.Red = 0x2f; blue.Reserved = 0;
+    blue.Blue = SELECTOS_GOP_SELECT_BLUE; blue.Green = SELECTOS_GOP_SELECT_GREEN; blue.Red = SELECTOS_GOP_SELECT_RED; blue.Reserved = 0;
     (void)GraphicsFillRect(24,y,width > 48 ? width - 48 : width,18,blue);
 }
 static VOID RenderMenu(UINTN selected) {
