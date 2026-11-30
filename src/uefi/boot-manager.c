@@ -488,9 +488,6 @@ static UINTN DefaultSelection = 1;
 static CHAR16 MenuBrandName[64] = L"SelectOS";
 static CHAR16 MenuBrandSubtitle[96] = L"Multi-boot Selector";
 
-static CHAR8 MenuLower(CHAR8 c) {
-    return (c >= 'A' && c <= 'Z') ? (CHAR8)(c + ('a' - 'A')) : c;
-}
 static BOOLEAN MenuContains(const CHAR16 *haystack, const CHAR16 *needle) {
     UINTN i, j;
     if (haystack == NULL || needle == NULL || needle[0] == 0) return FALSE;
@@ -912,7 +909,8 @@ static VOID GraphicsHighlight(UINTN index) {
     y = (SelectOSMenuStartRow + index) * 20;
     if (y + 18 >= SelectOSGop->Mode->Info->VerticalResolution) return;
     blue.Blue = SELECTOS_GOP_SELECT_BLUE; blue.Green = SELECTOS_GOP_SELECT_GREEN; blue.Red = SELECTOS_GOP_SELECT_RED; blue.Reserved = 0;
-    (void)GraphicsFillRect(24,y,width > 48 ? width - 48 : width,18,blue);
+    if (EFI_ERROR(GraphicsFillRect(24,y,width > 48 ? width - 48 : width,18,blue)))
+        SelectOSGraphicsReady = FALSE;
 }
 static VOID RenderMenu(UINTN selected) {
     UINTN i;
