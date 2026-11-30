@@ -33,7 +33,7 @@ done
 if (( ${#missing[@]} )); then
   printf 'ERROR: Required file missing or empty: %s\n' "${missing[@]}" >&2
   echo "Provide the five boot binaries extracted from the compatible legacy image." >&2
-  echo "See README.md for the required source image and extracted boot files." >&2
+  echo "Ensure the required boot binaries are extracted from the compatible legacy image before building." >&2
   exit 1
 fi
 
