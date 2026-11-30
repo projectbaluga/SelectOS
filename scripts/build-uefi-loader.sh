@@ -21,6 +21,7 @@ CRT="$(find /usr/lib /usr/lib64 -type f -name crt0-efi-x86_64.o -print -quit 2>/
 LIBDIR="$(dirname "$LDS")"
 [[ -s "$LIBDIR/libefi.a" && -s "$LIBDIR/libgnuefi.a" ]] || { echo "ERROR: GNU-EFI libraries not found beside $LDS." >&2; exit 1; }
 mkdir -p "$(dirname "$OUT")"
+bash "$ROOT/scripts/prepare-uefi-assets.sh" "$WORK/branding"
 [[ ! -e "$OUT" ]] || { echo "ERROR: Refusing to overwrite UEFI loader: $OUT" >&2; exit 1; }
 gcc -I/usr/include/efi -I/usr/include/efi/x86_64 -I/usr/include/efi/protocol \
   -fpic -fshort-wchar -mno-red-zone -maccumulate-outgoing-args -fno-stack-protector \
