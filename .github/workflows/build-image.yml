@@ -19,7 +19,7 @@ jobs:
       - name: Install inspection dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cpio file gzip xz-utils zstd lz4 initramfs-tools-core util-linux squashfs-tools binwalk
+          sudo apt-get install -y cpio file gzip xz-utils zstd lz4 initramfs-tools-core util-linux squashfs-tools binwalk xxd p7zip-full
 
       - name: Extract and inspect GATE.IMG
         shell: bash
@@ -60,6 +60,31 @@ jobs:
           echo "$FILE_INFO"
           echo "===== GATE.IMG header ====="
           od -An -tx1 -N32 "$WORK/GATE.IMG"
+
+          # Probe the raw image before attempting extraction, so these
+          # diagnostics are available even when every unpacker fails.
+          echo "===== Raw GATE.IMG format probes ====="
+          pushd "$WORK/extracted" >/dev/null
+          echo "----- file ../GATE.IMG -----"
+          file ../GATE.IMG 2>&1 || true
+          echo "----- blkid ../GATE.IMG -----"
+          sudo blkid -p ../GATE.IMG 2>&1 || true
+          echo "----- xxd ../GATE.IMG (first 640 bytes) -----"
+          xxd ../GATE.IMG 2>&1 | head -40 || true
+          echo "----- raw authentication/config strings -----"
+          strings -n 6 ../GATE.IMG 2>/dev/null | grep -iE 'gbox|login|account|domain|auth|sign|gate|json' | head -100 || true
+          echo "----- first 50 raw strings -----"
+          strings -n 6 ../GATE.IMG 2>/dev/null | head -50 || true
+          echo "----- binwalk entropy analysis -----"
+          binwalk -E ../GATE.IMG 2>&1 || true
+          echo "----- fdisk partition-table probe -----"
+          sudo fdisk -l ../GATE.IMG 2>&1 || true
+          echo "----- 7z archive probe -----"
+          7z l ../GATE.IMG 2>&1 || true
+          echo "----- disk usage and exact file stat -----"
+          du -h ../GATE.IMG 2>&1 || true
+          stat ../GATE.IMG 2>&1 || true
+          popd >/dev/null
 
           unpacked=0
           reset_extracted() { rm -rf "$WORK/extracted"; mkdir -p "$WORK/extracted"; }
@@ -169,13 +194,22 @@ jobs:
           echo "===== /init contents ====="
           if [[ -f ./init ]]; then cat ./init; else echo "No ./init file at extraction root."; fi
           echo "===== Startup scripts under /bin, /sbin, /etc/init.d ====="
-          find ./bin ./sbin ./etc/init.d -type f 2>/dev/null | sort | while IFS= read -r script; do
+          {
+            for scan_dir in ./bin ./sbin ./etc/init.d; do
+              if [[ -d "$scan_dir" ]]; then
+                find "$scan_dir" -type f 2>/dev/null || true
+              else
+                echo "Skipping missing directory: $scan_dir" >&2
+              fi
+            done
+          } | sort | while IFS= read -r script; do
+            [[ -f "$script" ]] || continue
             echo "----- $script -----"
             case "$script" in
               *.sh|*/init.d/*|*/rc*|*/S[0-9][0-9]*) cat "$script" 2>/dev/null || true ;;
-              *) if file "$script" | grep -qiE 'script|text'; then cat "$script" 2>/dev/null || true; fi ;;
+              *) if file "$script" 2>/dev/null | grep -qiE 'script|text'; then cat "$script" 2>/dev/null || true; fi ;;
             esac
-          done
+          done || true
           echo "===== Inspection complete (read-only; no image/build outputs modified) ====="
 
   build:
