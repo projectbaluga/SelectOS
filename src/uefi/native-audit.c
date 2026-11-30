@@ -21,6 +21,9 @@ static EFI_GUID SelectOSHttpProtocolGuid =
     EFI_HTTP_PROTOCOL_GUID;
 static EFI_GUID SelectOSSimpleNetworkGuid =
     EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
+/* PCI I/O discovery starts NIC drivers that have not installed SNP yet. */
+static EFI_GUID SelectOSPciIoGuid =
+    {0x4cf5b200,0x68b8,0x4ca5,{0x9e,0xec,0xb2,0x3e,0x3f,0x50,0x02,0x9a}};
 
 typedef struct {
     CHAR8 Type0Vendor[129];
@@ -657,6 +660,22 @@ static VOID AuditConnectNetworkControllers(VOID) {
     EFI_HANDLE *handles = NULL;
     UINTN count = 0, i;
     EFI_STATUS status;
+
+    /* Firmware may not have bound the NIC driver yet, so looking up SNP first
+     * can return an empty set. Start PCI device drivers before searching for
+     * the network protocol, then recursively connect each discovered NIC.
+     */
+    status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
+                               &SelectOSPciIoGuid, NULL, &count, &handles);
+    if (!EFI_ERROR(status) && handles != NULL) {
+        for (i = 0; i < count; ++i)
+            uefi_call_wrapper(BS->ConnectController, 4,
+                              handles[i], NULL, NULL, TRUE);
+        uefi_call_wrapper(BS->FreePool, 1, handles);
+    }
+
+    handles = NULL;
+    count = 0;
     status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
                                &SelectOSSimpleNetworkGuid, NULL, &count, &handles);
     if (EFI_ERROR(status) || handles == NULL) return;
