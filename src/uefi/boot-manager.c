@@ -663,7 +663,7 @@ static BOOLEAN JsonParseBrand(JSON_CURSOR *j) {
         else if (MenuContains(key, L"name")) MenuCopyText(MenuConfig.Name, 64, value);
         else if (MenuContains(key, L"subtitle")) MenuCopyText(MenuConfig.Subtitle, 96, value);
         JsonWhitespace(j);
-        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == ',') { ++j->p; JsonWhitespace(j); if (j->p >= j->end || *j->p == '}') return FALSE; continue; }
         if (j->p < j->end && *j->p == '}') { ++j->p; return TRUE; }
         return FALSE;
     }
@@ -703,7 +703,7 @@ static BOOLEAN JsonParseRules(JSON_CURSOR *j) {
         if (!JsonParseRule(j, &MenuConfig.Rules[MenuConfig.RuleCount])) return FALSE;
         ++MenuConfig.RuleCount;
         JsonWhitespace(j);
-        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == ',') { ++j->p; JsonWhitespace(j); if (j->p >= j->end || *j->p == ']') return FALSE; continue; }
         if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
         return FALSE;
     }
@@ -719,7 +719,7 @@ static BOOLEAN JsonParseHide(JSON_CURSOR *j) {
             !JsonString(j, MenuConfig.Hide[MenuConfig.HideCount], 96)) return FALSE;
         ++MenuConfig.HideCount;
         JsonWhitespace(j);
-        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == ',') { ++j->p; JsonWhitespace(j); if (j->p >= j->end || *j->p == ']') return FALSE; continue; }
         if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
         return FALSE;
     }
