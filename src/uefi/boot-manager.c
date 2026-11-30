@@ -617,10 +617,8 @@ static BOOLEAN JsonParseBrand(JSON_CURSOR *j) {
         JsonWhitespace(j);
         if (j->p >= j->end || *j->p++ != ':') return FALSE;
         if (!JsonString(j, value, 96)) { if (!JsonSkipValue(j, 0)) return FALSE; }
-        else if (MenuContains(key, L"name") && MenuContains(key, L"name"))
-            MenuCopyText(MenuBrandName, 64, value);
-        else if (MenuContains(key, L"subtitle"))
-            MenuCopyText(MenuBrandSubtitle, 96, value);
+        else if (MenuContains(key, L"name")) MenuCopyText(MenuConfig.Name, 64, value);
+        else if (MenuContains(key, L"subtitle")) MenuCopyText(MenuConfig.Subtitle, 96, value);
         JsonWhitespace(j);
         if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
         if (j->p < j->end && *j->p == '}') { ++j->p; return TRUE; }
@@ -788,7 +786,196 @@ static VOID ApplyMenuConfig(VOID) {
     }
 }
 
-static UINTN ReadSelection(VOID) {
+
+#define SELECTOS_GOP_GUID \
+    { 0x9042a9de, 0x23dc, 0x4a38, { 0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a } }
+static EFI_GUID SelectOSGopGuid = SELECTOS_GOP_GUID;
+static EFI_GRAPHICS_OUTPUT_PROTOCOL *SelectOSGop;
+static BOOLEAN SelectOSGraphicsReady;
+static UINTN SelectOSMenuStartRow = 13;
+
+static UINT32 BmpU32(const UINT8 *p) {
+    return (UINT32)p[0] | ((UINT32)p[1] << 8) |
+           ((UINT32)p[2] << 16) | ((UINT32)p[3] << 24);
+}
+static UINT16 BmpU16(const UINT8 *p) {
+    return (UINT16)(p[0] | ((UINT16)p[1] << 8));
+}
+static EFI_STATUS GraphicsFillRect(UINTN x, UINTN y, UINTN width, UINTN height,
+                                   EFI_GRAPHICS_OUTPUT_BLT_PIXEL color) {
+    if (SelectOSGop == NULL || SelectOSGop->Blt == NULL) return EFI_UNSUPPORTED;
+    return uefi_call_wrapper(SelectOSGop->Blt,10,SelectOSGop,&color,
+                             EfiBltVideoFill,0,0,x,y,width,height,0);
+}
+static EFI_STATUS GraphicsDrawBmp(const UINT8 *bmp, UINTN bmpSize,
+                                  UINTN destX, UINTN destY) {
+    UINT32 pixelOffset, width, rawHeight, height, rowBytes, stride;
+    UINT16 bits, planes;
+    INT32 signedHeight;
+    UINTN x, y, allocation;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL *pixels = NULL;
+    EFI_STATUS status;
+    if (bmp == NULL || bmpSize < 54 || bmp[0] != 'B' || bmp[1] != 'M')
+        return EFI_INVALID_PARAMETER;
+    pixelOffset = BmpU32(bmp + 10);
+    width = BmpU32(bmp + 18);
+    signedHeight = (INT32)BmpU32(bmp + 22);
+    planes = BmpU16(bmp + 26);
+    bits = BmpU16(bmp + 28);
+    if (signedHeight == 0 || signedHeight == (-2147483647 - 1) ||
+        width == 0 || width > 512 || planes != 1 || bits != 24 ||
+        BmpU32(bmp + 30) != 0 || pixelOffset >= bmpSize)
+        return EFI_UNSUPPORTED;
+    rawHeight = (UINT32)(signedHeight < 0 ? -signedHeight : signedHeight);
+    height = rawHeight;
+    if (height > 512) return EFI_UNSUPPORTED;
+    rowBytes = width * 3;
+    stride = (rowBytes + 3) & ~3U;
+    if ((UINTN)pixelOffset + (UINTN)stride * height > bmpSize ||
+        width > (UINTN)-1 / height / sizeof(*pixels))
+        return EFI_BAD_BUFFER_SIZE;
+    allocation = (UINTN)width * height * sizeof(*pixels);
+    status = uefi_call_wrapper(BS->AllocatePool,3,EfiBootServicesData,
+                               allocation,(VOID **)&pixels);
+    if (EFI_ERROR(status) || pixels == NULL) return EFI_OUT_OF_RESOURCES;
+    for (y = 0; y < height; ++y) {
+        UINTN sourceY = signedHeight > 0 ? (height - 1 - y) : y;
+        const UINT8 *row = bmp + pixelOffset + sourceY * stride;
+        for (x = 0; x < width; ++x) {
+            EFI_GRAPHICS_OUTPUT_BLT_PIXEL *p = &pixels[y * width + x];
+            p->Blue = row[x * 3]; p->Green = row[x * 3 + 1];
+            p->Red = row[x * 3 + 2]; p->Reserved = 0;
+        }
+    }
+    status = uefi_call_wrapper(SelectOSGop->Blt,10,SelectOSGop,pixels,
+                               EfiBltBufferToVideo,0,0,destX,destY,
+                               width,height,width * sizeof(*pixels));
+    uefi_call_wrapper(BS->FreePool,1,pixels);
+    return status;
+}
+static BOOLEAN GraphicsPrepare(VOID) {
+    EFI_STATUS status;
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL navy;
+    UINTN width, height, markSize, x, y;
+    SelectOSGraphicsReady = FALSE;
+    SelectOSGop = NULL;
+    status = uefi_call_wrapper(BS->LocateProtocol,3,&SelectOSGopGuid,
+                               NULL,(VOID **)&SelectOSGop);
+    if (EFI_ERROR(status) || SelectOSGop == NULL ||
+        SelectOSGop->Mode == NULL || SelectOSGop->Mode->Info == NULL ||
+        SelectOSGop->Blt == NULL) return FALSE;
+    width = SelectOSGop->Mode->Info->HorizontalResolution;
+    height = SelectOSGop->Mode->Info->VerticalResolution;
+    if (width < 320 || height < 200) return FALSE;
+    navy.Blue = 0x30; navy.Green = 0x14; navy.Red = 0x0b; navy.Reserved = 0;
+    status = GraphicsFillRect(0,0,width,height,navy);
+    if (EFI_ERROR(status)) return FALSE;
+#ifdef SELECTOS_BRANDING_ASSETS
+    markSize = (width >= 1024 && height >= 768) ? 128 : 64;
+    x = 32; y = 28;
+    if (markSize == 128)
+        status = GraphicsDrawBmp(SelectOSMark128Bmp,SelectOSMark128BmpSize,x,y);
+    else
+        status = GraphicsDrawBmp(SelectOSMark64Bmp,SelectOSMark64BmpSize,x,y);
+    if (EFI_ERROR(status)) return FALSE;
+#else
+    markSize = 0; x = 0; y = 0; (void)markSize; (void)x; (void)y;
+    return FALSE;
+#endif
+    SelectOSGraphicsReady = TRUE;
+    return TRUE;
+}
+static VOID GraphicsHighlight(UINTN index) {
+    EFI_GRAPHICS_OUTPUT_BLT_PIXEL blue;
+    UINTN width, y;
+    if (!SelectOSGraphicsReady || SelectOSGop == NULL ||
+        SelectOSGop->Mode == NULL || SelectOSGop->Mode->Info == NULL) return;
+    width = SelectOSGop->Mode->Info->HorizontalResolution;
+    y = (SelectOSMenuStartRow + index) * 20;
+    if (y + 18 >= SelectOSGop->Mode->Info->VerticalResolution) return;
+    blue.Blue = 0xe0; blue.Green = 0x5f; blue.Red = 0x2f; blue.Reserved = 0;
+    (void)GraphicsFillRect(24,y,width > 48 ? width - 48 : width,18,blue);
+}
+static VOID RenderMenu(UINTN selected) {
+    UINTN i;
+    BOOLEAN graphics = GraphicsPrepare();
+    if (ST->ConOut != NULL) {
+        uefi_call_wrapper(ST->ConOut->ClearScreen,1,ST->ConOut);
+        if (graphics)
+            uefi_call_wrapper(ST->ConOut->SetCursorPosition,3,ST->ConOut,2,8);
+        else
+            uefi_call_wrapper(ST->ConOut->SetCursorPosition,3,ST->ConOut,0,0);
+        uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
+                          EFI_TEXT_ATTR(SELECTOS_TEXT_ACCENT,EFI_BLACK));
+    }
+    LocalPrint(L"%s\r\n",MenuBrandName);
+    if (ST->ConOut != NULL)
+        uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
+                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+    LocalPrint(L"%s\r\n",MenuBrandSubtitle);
+    LocalPrint(L"------------------------------------------------------------\r\n\r\n");
+    SelectOSMenuStartRow = graphics ? 11 : 4;
+    for (i = 0; i < EntryCount; ++i) {
+        if (i == selected) {
+            GraphicsHighlight(i);
+            if (ST->ConOut != NULL)
+                uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
+                                  EFI_TEXT_ATTR(EFI_WHITE,SELECTOS_TEXT_SELECTED));
+        } else if (ST->ConOut != NULL) {
+            uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
+                              EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+        }
+        LocalPrint(L"  %u) %s",i+1,Entries[i].Label);
+        if (Entries[i].Subtitle[0] != 0) LocalPrint(L"  — %s",Entries[i].Subtitle);
+        LocalPrint(L"\r\n");
+    }
+    if (ST->ConOut != NULL)
+        uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
+                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+    LocalPrint(L"\r\nFirmware Secure Boot policy remains in force.\r\n");
+    LocalPrint(L"SelectOS does not bypass image signature checks.\r\n");
+    LocalPrint(L"Use Up/Down and Enter; press q or Esc to return to GRUB.\r\n");
+    LocalPrint(L"Enter entry number, or q to return to GRUB: ");
+}
+static UINTN ReadSelection(UINTN initial) {
+    EFI_INPUT_KEY Key;
+    UINTN selected = initial > 0 && initial <= EntryCount ? initial - 1 : 0;
+    UINTN value = 0;
+    BOOLEAN hasDigits = FALSE;
+    RenderMenu(selected);
+    for (;;) {
+        EFI_STATUS Status;
+        do {
+            Status = uefi_call_wrapper(ST->ConIn->ReadKeyStroke,2,ST->ConIn,&Key);
+            if (Status == EFI_NOT_READY) uefi_call_wrapper(BS->Stall,1,100000);
+        } while (Status == EFI_NOT_READY);
+        if (EFI_ERROR(Status)) continue;
+        if (Key.UnicodeChar == L'q' || Key.UnicodeChar == L'Q' ||
+            Key.UnicodeChar == 0x1b) return 0;
+        if (Key.ScanCode == 0x01) {
+            if (selected > 0) --selected;
+            value = 0; hasDigits = FALSE; RenderMenu(selected); continue;
+        }
+        if (Key.ScanCode == 0x02) {
+            if (selected + 1 < EntryCount) ++selected;
+            value = 0; hasDigits = FALSE; RenderMenu(selected); continue;
+        }
+        if (Key.UnicodeChar == L'\r') {
+            if (hasDigits) return value;
+            return selected + 1;
+        }
+        if (Key.UnicodeChar >= L'0' && Key.UnicodeChar <= L'9') {
+            UINTN digit = (UINTN)(Key.UnicodeChar - L'0');
+            if (value > 999) continue;
+            value = value * 10 + digit;
+            hasDigits = TRUE;
+        } else if (Key.UnicodeChar == L'\b' && hasDigits) {
+            value /= 10;
+            hasDigits = value != 0;
+        }
+    }
+}
+
     EFI_INPUT_KEY Key;
     UINTN Value = 0;
     BOOLEAN HasDigits = FALSE;
