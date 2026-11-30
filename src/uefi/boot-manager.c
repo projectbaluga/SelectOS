@@ -3,10 +3,19 @@
 #include <efiprot.h>
 #include "native-audit.h"
 #include <stdarg.h>
+#ifdef SELECTOS_BRANDING_ASSETS
+#include "selectos-brand-assets.h"
+#endif
 #define MAX_BOOT_ENTRIES 64
+#define SELECTOS_CONFIG_MAX 16384
+#define SELECTOS_MAX_RULES 24
+#define SELECTOS_MAX_HIDE 24
+#define SELECTOS_TEXT_ACCENT EFI_LIGHTBLUE
+#define SELECTOS_TEXT_SELECTED EFI_BLUE
+#define SELECTOS_TEXT_BACKGROUND EFI_BLUE
 #define EFI_SIMPLE_FS_GUID { 0x964e5b22, 0x6459, 0x11d2, { 0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b } }
 static EFI_GUID SimpleFsGuid = EFI_SIMPLE_FS_GUID;
-typedef struct { EFI_HANDLE Device; CHAR16 Path[128]; CHAR16 Label[64]; } BOOT_ENTRY;
+typedef struct { EFI_HANDLE Device; CHAR16 Path[128]; CHAR16 Label[64]; CHAR16 Subtitle[96]; INTN Order; } BOOT_ENTRY;
 static BOOT_ENTRY Entries[MAX_BOOT_ENTRIES];
 static UINTN EntryCount;
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
@@ -454,6 +463,331 @@ static VOID ScanFilesystems(EFI_HANDLE ImageHandle) {
     }
 #endif
 }
+
+typedef struct { CHAR16 Match[96]; CHAR16 Name[64]; CHAR16 Subtitle[96]; INTN Order; BOOLEAN HasOrder; } MENU_RULE;
+typedef struct {
+    CHAR16 Name[64];
+    CHAR16 Subtitle[96];
+    CHAR16 Default[96];
+    CHAR16 Hide[SELECTOS_MAX_HIDE][96];
+    UINTN HideCount;
+    MENU_RULE Rules[SELECTOS_MAX_RULES];
+    UINTN RuleCount;
+    BOOLEAN ShowAllEntries;
+    BOOLEAN Valid;
+} MENU_CONFIG;
+static MENU_CONFIG MenuConfig;
+static UINTN DefaultSelection = 1;
+
+static CHAR16 MenuBrandName[64] = L"SelectOS";
+static CHAR16 MenuBrandSubtitle[96] = L"Multi-boot Selector";
+
+static CHAR8 MenuLower(CHAR8 c) {
+    return (c >= 'A' && c <= 'Z') ? (CHAR8)(c + ('a' - 'A')) : c;
+}
+static BOOLEAN MenuContains(const CHAR16 *haystack, const CHAR16 *needle) {
+    UINTN i, j;
+    if (haystack == NULL || needle == NULL || needle[0] == 0) return FALSE;
+    for (i = 0; haystack[i] != 0; ++i) {
+        for (j = 0; needle[j] != 0; ++j) {
+            CHAR16 a = haystack[i + j], b = needle[j];
+            if (a >= L'A' && a <= L'Z') a = (CHAR16)(a + 32);
+            if (b >= L'A' && b <= L'Z') b = (CHAR16)(b + 32);
+            if (a != b) break;
+        }
+        if (needle[j] == 0) return TRUE;
+    }
+    return FALSE;
+}
+static BOOLEAN MenuEntryMatches(const BOOT_ENTRY *entry, const CHAR16 *match) {
+    return entry != NULL && match != NULL &&
+           (MenuContains(entry->Path, match) || MenuContains(entry->Label, match));
+}
+static VOID MenuCopyText(CHAR16 *dest, UINTN cap, const CHAR16 *src) {
+    UINTN i = 0;
+    if (dest == NULL || cap == 0) return;
+    if (src != NULL) while (src[i] != 0 && i + 1 < cap) { dest[i] = src[i]; ++i; }
+    dest[i] = 0;
+}
+typedef struct { const CHAR8 *p; const CHAR8 *end; } JSON_CURSOR;
+static VOID JsonWhitespace(JSON_CURSOR *j) {
+    while (j->p < j->end && (*j->p == ' ' || *j->p == '\t' ||
+           *j->p == '\r' || *j->p == '\n')) ++j->p;
+}
+static BOOLEAN JsonString(JSON_CURSOR *j, CHAR16 *out, UINTN cap) {
+    UINTN used = 0;
+    if (out != NULL && cap != 0) out[0] = 0;
+    JsonWhitespace(j);
+    if (j->p >= j->end || *j->p++ != '"') return FALSE;
+    while (j->p < j->end) {
+        UINT8 c = (UINT8)*j->p++;
+        if (c == '"') {
+            if (out != NULL && cap != 0) out[used] = 0;
+            return TRUE;
+        }
+        if (c == '\\') {
+            if (j->p >= j->end) return FALSE;
+            c = (UINT8)*j->p++;
+            if (c == '"' || c == '\\' || c == '/') { }
+            else if (c == 'n') c = '\n';
+            else if (c == 'r') c = '\r';
+            else if (c == 't') c = '\t';
+            else if (c == 'b' || c == 'f') c = ' ';
+            else if (c == 'u') {
+                UINTN k; UINT16 value = 0;
+                for (k = 0; k < 4; ++k) {
+                    UINT8 h;
+                    if (j->p >= j->end) return FALSE;
+                    h = (UINT8)*j->p++;
+                    value <<= 4;
+                    if (h >= '0' && h <= '9') value |= (UINT16)(h - '0');
+                    else if (h >= 'a' && h <= 'f') value |= (UINT16)(h - 'a' + 10);
+                    else if (h >= 'A' && h <= 'F') value |= (UINT16)(h - 'A' + 10);
+                    else return FALSE;
+                }
+                if (out != NULL && cap != 0 && used + 1 < cap)
+                    out[used++] = (value >= 0x20 && value <= 0x7e) ? (CHAR16)value : L'?';
+                continue;
+            } else return FALSE;
+        }
+        if (out != NULL && cap != 0 && used + 1 < cap)
+            out[used++] = (c >= 0x20 && c <= 0x7e) ? (CHAR16)c : L'?';
+    }
+    return FALSE;
+}
+static BOOLEAN JsonSkipValue(JSON_CURSOR *j, UINTN depth) {
+    UINTN count = 0;
+    JsonWhitespace(j);
+    if (depth > 12 || j->p >= j->end) return FALSE;
+    if (*j->p == '"') return JsonString(j, NULL, 0);
+    if (*j->p == '{' || *j->p == '[') {
+        CHAR8 close = (*j->p++ == '{') ? '}' : ']';
+        for (;;) {
+            JsonWhitespace(j);
+            if (j->p >= j->end) return FALSE;
+            if (*j->p == close) { ++j->p; return TRUE; }
+            if (count++ > 256) return FALSE;
+            if (close == '}' && !JsonString(j, NULL, 0)) return FALSE;
+            JsonWhitespace(j);
+            if (close == '}' && (j->p >= j->end || *j->p++ != ':')) return FALSE;
+            if (!JsonSkipValue(j, depth + 1)) return FALSE;
+            JsonWhitespace(j);
+            if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+            if (j->p < j->end && *j->p == close) { ++j->p; return TRUE; }
+            return FALSE;
+        }
+    }
+    while (j->p < j->end && *j->p != ',' && *j->p != '}' &&
+           *j->p != ']' && *j->p != ' ' && *j->p != '\r' &&
+           *j->p != '\n' && *j->p != '\t') ++j->p;
+    return TRUE;
+}
+static BOOLEAN JsonBoolean(JSON_CURSOR *j, BOOLEAN *value) {
+    JsonWhitespace(j);
+    if (j->end - j->p >= 4 && j->p[0]=='t' && j->p[1]=='r' && j->p[2]=='u' && j->p[3]=='e') {
+        j->p += 4; *value = TRUE; return TRUE;
+    }
+    if (j->end - j->p >= 5 && j->p[0]=='f' && j->p[1]=='a' && j->p[2]=='l' && j->p[3]=='s' && j->p[4]=='e') {
+        j->p += 5; *value = FALSE; return TRUE;
+    }
+    return FALSE;
+}
+static BOOLEAN JsonInteger(JSON_CURSOR *j, INTN *value) {
+    BOOLEAN negative = FALSE; UINTN n = 0, digits = 0;
+    JsonWhitespace(j);
+    if (j->p < j->end && *j->p == '-') { negative = TRUE; ++j->p; }
+    while (j->p < j->end && *j->p >= '0' && *j->p <= '9') {
+        if (n > 100000) return FALSE;
+        n = n * 10 + (UINTN)(*j->p++ - '0'); ++digits;
+    }
+    if (digits == 0) return FALSE;
+    *value = negative ? -(INTN)n : (INTN)n;
+    return TRUE;
+}
+static BOOLEAN JsonParseBrand(JSON_CURSOR *j) {
+    UINTN count = 0;
+    JsonWhitespace(j);
+    if (j->p >= j->end || *j->p++ != '{') return FALSE;
+    for (;;) {
+        CHAR16 key[32], value[96];
+        JsonWhitespace(j);
+        if (j->p >= j->end) return FALSE;
+        if (*j->p == '}') { ++j->p; return TRUE; }
+        if (++count > 16 || !JsonString(j, key, 32)) return FALSE;
+        JsonWhitespace(j);
+        if (j->p >= j->end || *j->p++ != ':') return FALSE;
+        if (!JsonString(j, value, 96)) { if (!JsonSkipValue(j, 0)) return FALSE; }
+        else if (MenuContains(key, L"name") && MenuContains(key, L"name"))
+            MenuCopyText(MenuBrandName, 64, value);
+        else if (MenuContains(key, L"subtitle"))
+            MenuCopyText(MenuBrandSubtitle, 96, value);
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == '}') { ++j->p; return TRUE; }
+        return FALSE;
+    }
+}
+static BOOLEAN JsonParseRule(JSON_CURSOR *j, MENU_RULE *rule) {
+    UINTN count = 0;
+    rule->Order = 10000; rule->HasOrder = FALSE;
+    JsonWhitespace(j);
+    if (j->p >= j->end || *j->p++ != '{') return FALSE;
+    for (;;) {
+        CHAR16 key[32];
+        JsonWhitespace(j);
+        if (j->p >= j->end) return FALSE;
+        if (*j->p == '}') { ++j->p; return rule->Match[0] != 0; }
+        if (++count > 16 || !JsonString(j, key, 32)) return FALSE;
+        JsonWhitespace(j);
+        if (j->p >= j->end || *j->p++ != ':') return FALSE;
+        if (MenuContains(key,L"match")) { if (!JsonString(j,rule->Match,96)) return FALSE; }
+        else if (MenuContains(key,L"name")) { if (!JsonString(j,rule->Name,64)) return FALSE; }
+        else if (MenuContains(key,L"subtitle")) { if (!JsonString(j,rule->Subtitle,96)) return FALSE; }
+        else if (MenuContains(key,L"order")) { if (!JsonInteger(j,&rule->Order)) return FALSE; rule->HasOrder=TRUE; }
+        else if (!JsonSkipValue(j,0)) return FALSE;
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == '}') { ++j->p; return rule->Match[0] != 0; }
+        return FALSE;
+    }
+}
+static BOOLEAN JsonParseRules(JSON_CURSOR *j) {
+    JsonWhitespace(j);
+    if (j->p >= j->end || *j->p++ != '[') return FALSE;
+    for (;;) {
+        JsonWhitespace(j);
+        if (j->p >= j->end) return FALSE;
+        if (*j->p == ']') { ++j->p; return TRUE; }
+        if (MenuConfig.RuleCount >= SELECTOS_MAX_RULES) return FALSE;
+        if (!JsonParseRule(j, &MenuConfig.Rules[MenuConfig.RuleCount])) return FALSE;
+        ++MenuConfig.RuleCount;
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
+        return FALSE;
+    }
+}
+static BOOLEAN JsonParseHide(JSON_CURSOR *j) {
+    JsonWhitespace(j);
+    if (j->p >= j->end || *j->p++ != '[') return FALSE;
+    for (;;) {
+        JsonWhitespace(j);
+        if (j->p >= j->end) return FALSE;
+        if (*j->p == ']') { ++j->p; return TRUE; }
+        if (MenuConfig.HideCount >= SELECTOS_MAX_HIDE ||
+            !JsonString(j, MenuConfig.Hide[MenuConfig.HideCount], 96)) return FALSE;
+        ++MenuConfig.HideCount;
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
+        if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
+        return FALSE;
+    }
+}
+static BOOLEAN JsonParseConfig(CHAR8 *data, UINTN length) {
+    JSON_CURSOR j;
+    UINTN count = 0;
+    j.p = data; j.end = data + length;
+    MenuConfig.Valid = FALSE;
+    JsonWhitespace(&j);
+    if (j.p >= j.end || *j.p++ != '{') return FALSE;
+    for (;;) {
+        CHAR16 key[40];
+        JsonWhitespace(&j);
+        if (j.p >= j.end) return FALSE;
+        if (*j.p == '}') { ++j.p; break; }
+        if (++count > 32 || !JsonString(&j,key,40)) return FALSE;
+        JsonWhitespace(&j);
+        if (j.p >= j.end || *j.p++ != ':') return FALSE;
+        if (MenuContains(key,L"brand")) { if (!JsonParseBrand(&j)) return FALSE; }
+        else if (MenuContains(key,L"os")) { if (!JsonParseRules(&j)) return FALSE; }
+        else if (MenuContains(key,L"hide")) { if (!JsonParseHide(&j)) return FALSE; }
+        else if (MenuContains(key,L"default")) { if (!JsonString(&j,MenuConfig.Default,96)) return FALSE; }
+        else if (MenuContains(key,L"show_all_entries")) { if (!JsonBoolean(&j,&MenuConfig.ShowAllEntries)) return FALSE; }
+        else if (!JsonSkipValue(&j,0)) return FALSE;
+        JsonWhitespace(&j);
+        if (j.p < j.end && *j.p == ',') { ++j.p; continue; }
+        if (j.p < j.end && *j.p == '}') { ++j.p; break; }
+        return FALSE;
+    }
+    JsonWhitespace(&j);
+    if (j.p != j.end) return FALSE;
+    MenuConfig.Valid = TRUE;
+    return TRUE;
+}
+static VOID LoadMenuConfig(EFI_HANDLE ImageHandle) {
+    EFI_LOADED_IMAGE *Loaded = NULL;
+    EFI_SIMPLE_FILE_SYSTEM_PROTOCOL *Fs = NULL;
+    EFI_FILE_HANDLE Root = NULL, File = NULL;
+    EFI_STATUS Status;
+    CHAR8 Buffer[SELECTOS_CONFIG_MAX];
+    UINTN Bytes = sizeof(Buffer);
+    Status = uefi_call_wrapper(BS->HandleProtocol,3,ImageHandle,
+                               &LoadedImageProtocol,(VOID **)&Loaded);
+    if (EFI_ERROR(Status) || Loaded == NULL || Loaded->DeviceHandle == NULL) return;
+    Status = uefi_call_wrapper(BS->HandleProtocol,3,Loaded->DeviceHandle,
+                               &SimpleFsGuid,(VOID **)&Fs);
+    if (EFI_ERROR(Status) || Fs == NULL) return;
+    Status = uefi_call_wrapper(Fs->OpenVolume,2,Fs,&Root);
+    if (EFI_ERROR(Status) || Root == NULL) return;
+    Status = uefi_call_wrapper(Root->Open,5,Root,&File,
+                               L"\\EFI\\SelectOS\\select.json",
+                               EFI_FILE_MODE_READ,0);
+    if (EFI_ERROR(Status) || File == NULL) {
+        uefi_call_wrapper(Root->Close,1,Root);
+        return;
+    }
+    Status = uefi_call_wrapper(File->Read,3,File,&Bytes,Buffer);
+    uefi_call_wrapper(File->Close,1,File);
+    uefi_call_wrapper(Root->Close,1,Root);
+    if (EFI_ERROR(Status) || Bytes == 0 || Bytes >= sizeof(Buffer)) return;
+    if (!JsonParseConfig(Buffer,Bytes)) {
+        MenuConfig.Valid = FALSE;
+        MenuBrandName[0] = 0; MenuBrandSubtitle[0] = 0;
+        MenuCopyText(MenuBrandName,64,L"SelectOS");
+        MenuCopyText(MenuBrandSubtitle,96,L"Multi-boot Selector");
+    }
+}
+static VOID ApplyMenuConfig(VOID) {
+    UINTN i, j, out = 0;
+    if (!MenuConfig.Valid) return;
+    if (MenuConfig.Name[0] != 0) MenuCopyText(MenuBrandName,64,MenuConfig.Name);
+    if (MenuConfig.Subtitle[0] != 0) MenuCopyText(MenuBrandSubtitle,96,MenuConfig.Subtitle);
+    for (i = 0; i < EntryCount; ++i) {
+        BOOLEAN hidden = FALSE;
+        for (j = 0; j < MenuConfig.HideCount; ++j)
+            if (MenuEntryMatches(&Entries[i],MenuConfig.Hide[j])) hidden = TRUE;
+        if (hidden) continue;
+        Entries[out] = Entries[i];
+        Entries[out].Order = 10000 + (INTN)i;
+        Entries[out].Subtitle[0] = 0;
+        for (j = 0; j < MenuConfig.RuleCount; ++j) {
+            MENU_RULE *rule = &MenuConfig.Rules[j];
+            if (!MenuEntryMatches(&Entries[out],rule->Match)) continue;
+            if (rule->Name[0] != 0) MenuCopyText(Entries[out].Label,64,rule->Name);
+            if (rule->Subtitle[0] != 0) MenuCopyText(Entries[out].Subtitle,96,rule->Subtitle);
+            if (rule->HasOrder) Entries[out].Order = rule->Order;
+            break;
+        }
+        ++out;
+    }
+    EntryCount = out;
+    for (i = 1; i < EntryCount; ++i) {
+        BOOT_ENTRY item = Entries[i];
+        j = i;
+        while (j > 0 && Entries[j-1].Order > item.Order) {
+            Entries[j] = Entries[j-1]; --j;
+        }
+        Entries[j] = item;
+    }
+    DefaultSelection = 1;
+    if (MenuConfig.Default[0] != 0) {
+        for (i = 0; i < EntryCount; ++i)
+            if (MenuEntryMatches(&Entries[i],MenuConfig.Default)) {
+                DefaultSelection = i + 1; break;
+            }
+    }
+}
+
 static UINTN ReadSelection(VOID) {
     EFI_INPUT_KEY Key;
     UINTN Value = 0;
