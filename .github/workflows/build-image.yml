@@ -93,7 +93,11 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh run list --repo "${{ github.repository }}" --status completed --limit 100 \
-            --json databaseId --jq '.[].databaseId' | while read -r id; do
+          while true; do
+            ids=$(gh run list --repo "${{ github.repository }}" --status completed --limit 100 \
+              --json databaseId --jq '.[].databaseId')
+            [ -z "$ids" ] && break
+            echo "$ids" | while read -r id; do
               gh run delete "$id" --repo "${{ github.repository }}" || true
             done
+          done
