@@ -30,6 +30,8 @@ class AuditHandler(BaseHTTPRequestHandler):
             "token": self.headers.get("X-SelectOS-Audit-Token"),
             "content_type": self.headers.get("Content-Type"),
             "body": body,
+            "content_length": self.headers.get("Content-Length"),
+            "transfer_encoding": self.headers.get("Transfer-Encoding"),
             "received_at": time.monotonic(),
         }
         self.server.request_event.set()
@@ -306,7 +308,15 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 )
             if len(record["body"]) > 64 * 1024:
                 raise RuntimeError("UEFI audit JSON body exceeded 64 KiB")
-            payload = json.loads(record["body"])
+            try:
+                payload = json.loads(record["body"])
+            except json.JSONDecodeError as exc:
+                raise RuntimeError(
+                    f"Invalid POST body: length={len(record['body'])}, "
+                    f"content_length={record['content_length']!r}, "
+                    f"transfer_encoding={record['transfer_encoding']!r}, "
+                    f"prefix={record['body'][:128]!r}"
+                ) from exc
             if payload.get("device_id") != DEVICE_ID:
                 raise RuntimeError("Unexpected device_id in UEFI audit JSON")
             if payload.get("boot_mode") != "UEFI":
