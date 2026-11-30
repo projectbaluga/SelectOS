@@ -1152,6 +1152,14 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     context->RequestMessage.Headers = context->Headers;
     context->RequestMessage.BodyLength = context->BodyLength;
     context->RequestMessage.Body = context->Body;
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+    Print(L"SELECTOS_AUDIT_HTTP_REQUEST_BODY length=%u first=%02x%02x%02x%02x\r\n",
+          context->RequestMessage.BodyLength,
+          ((UINT8 *)context->RequestMessage.Body)[0],
+          ((UINT8 *)context->RequestMessage.Body)[1],
+          ((UINT8 *)context->RequestMessage.Body)[2],
+          ((UINT8 *)context->RequestMessage.Body)[3]);
+#endif
     context->RequestToken.Event = context->RequestEvent;
     context->RequestToken.Status = EFI_NOT_READY;
     context->RequestToken.Message = &context->RequestMessage;
