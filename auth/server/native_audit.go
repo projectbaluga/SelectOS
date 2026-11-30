@@ -139,7 +139,7 @@ func (s *Server) listNativeAudits(w http.ResponseWriter, r *http.Request, c clai
 		if rows.Scan(&id,&device,&collected,&received,&ip,&raw) != nil { continue }
 		var payload nativeAuditPayload
 		if json.Unmarshal(raw,&payload) != nil { continue }
-		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries,"smbios":payload.SMBIOS})
+		out = append(out,response{"audit_id":id,"device_id":device,"collected_at":collected,"received_at":received,"remote_ip":ip,"time_zone_known":payload.TimeZoneKnown,"manufacturer":payload.Manufacturer,"model":payload.Model,"firmware_vendor":payload.FirmwareVendor,"firmware_version":payload.Firmware,"boot_mode":payload.BootMode,"cpu_model":payload.CPUModel,"cpu_cores":payload.CPUCores,"memory_bytes":payload.MemoryBytes,"selectos_version":payload.SelectOS,"disks":payload.Disks,"boot_entries":payload.BootEntries,"smbios":payload.SMBIOS})
 	}
 	if rows.Err() != nil { write(w,http.StatusInternalServerError,response{"error":"could not read native audits"}); return }
 	write(w,http.StatusOK,response{"audits":out})
