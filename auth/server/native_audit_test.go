@@ -37,6 +37,7 @@ func TestNativeAuditPreservesSMBIOSInventory(t *testing.T) {
 	input := nativeAuditPayload{
 		DeviceID: "selectos-lab-001",
 		AuditID: "boot-2026-11-30-000001",
+		TimeZoneKnown: false,
 		CollectedAt: time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC),
 		SMBIOS: nativeAuditSmbios{
 			Type0: nativeAuditSmbiosType0{Vendor: "Example BIOS", Version: "2.1", ReleaseDate: "11/30/2026"},
@@ -48,6 +49,7 @@ func TestNativeAuditPreservesSMBIOSInventory(t *testing.T) {
 	if err != nil { t.Fatal(err) }
 	var decoded nativeAuditPayload
 	if err := json.Unmarshal(encoded, &decoded); err != nil { t.Fatal(err) }
+	if decoded.TimeZoneKnown { t.Fatal("expected unknown firmware timezone to remain unknown") }
 	if decoded.SMBIOS.Type0.Vendor != "Example BIOS" ||
 		decoded.SMBIOS.Type1.Serial != "SYSTEM-1234" ||
 		decoded.SMBIOS.Type2.Manufacturer != "Example Board" {
