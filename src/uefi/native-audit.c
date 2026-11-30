@@ -705,6 +705,7 @@ static VOID AuditConnectNetworkControllers(VOID) {
     UINTN count = 0, i;
     EFI_STATUS status;
 
+    AuditDiagnostic(L"SELECTOS_AUDIT_PCI_CONNECT_BEGIN\r\n");
     /* Firmware may not have bound the NIC driver yet, so looking up SNP first
      * can return an empty set. Start PCI device drivers before searching for
      * the network protocol, then recursively connect each discovered NIC.
@@ -716,16 +717,22 @@ static VOID AuditConnectNetworkControllers(VOID) {
             uefi_call_wrapper(BS->ConnectController, 4,
                               handles[i], NULL, NULL, TRUE);
         uefi_call_wrapper(BS->FreePool, 1, handles);
+        handles = NULL;
     }
+    AuditDiagnostic(L"SELECTOS_AUDIT_PCI_CONNECT_DONE\r\n");
 
-    handles = NULL;
     count = 0;
     status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
                                &SelectOSSimpleNetworkGuid, NULL, &count, &handles);
-    if (EFI_ERROR(status) || handles == NULL) return;
+    if (EFI_ERROR(status) || handles == NULL) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_SNP_NOT_FOUND\r\n");
+        return;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_SNP_FOUND\r\n");
     for (i = 0; i < count; ++i)
         uefi_call_wrapper(BS->ConnectController, 4, handles[i], NULL, NULL, TRUE);
     uefi_call_wrapper(BS->FreePool, 1, handles);
+    AuditDiagnostic(L"SELECTOS_AUDIT_SNP_CONNECT_DONE\r\n");
 }
 
 static VOID AuditFreeResponseBuffers(SELECTOS_HTTP_CONTEXT *context) {
@@ -799,12 +806,16 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     if (config == NULL || payload == NULL || payloadLength == 0 ||
         payloadLength > SELECTOS_AUDIT_BODY_MAX) return EFI_INVALID_PARAMETER;
 
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_BINDING_LOOKUP\r\n");
     AuditConnectNetworkControllers();
     status = uefi_call_wrapper(BS->LocateHandleBuffer, 5, ByProtocol,
                                &SelectOSHttpServiceBindingGuid, NULL,
                                &serviceCount, &serviceHandles);
-    if (EFI_ERROR(status) || serviceHandles == NULL || serviceCount == 0)
+    if (EFI_ERROR(status) || serviceHandles == NULL || serviceCount == 0) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_BINDING_MISSING\r\n");
         return EFI_NOT_FOUND;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_BINDING_FOUND\r\n");
 
     for (i = 0; i < serviceCount; ++i) {
         SELECTOS_SERVICE_BINDING *binding = NULL;
@@ -817,12 +828,14 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
             binding->DestroyChild == NULL) continue;
         status = uefi_call_wrapper(binding->CreateChild, 2, binding, &child);
         if (EFI_ERROR(status) || child == NULL) continue;
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_CHILD_CREATED\r\n");
         status = uefi_call_wrapper(BS->HandleProtocol, 3, child,
                                    &SelectOSHttpProtocolGuid, (VOID **)&http);
         if (EFI_ERROR(status) || http == NULL) {
             uefi_call_wrapper(binding->DestroyChild, 2, binding, child);
             continue;
         }
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_PROTOCOL_FOUND\r\n");
         context = NULL;
         status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
                                    sizeof(*context), (VOID **)&context);
@@ -885,10 +898,12 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     status = uefi_call_wrapper(context->Http->Configure, 2,
                                context->Http, &context->HttpConfig);
     if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_CONFIGURE_FAILED\r\n");
         AuditDestroyHttpContext(context, TRUE);
         return status;
     }
     context->Configured = TRUE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_CONFIGURED\r\n");
 
     status = uefi_call_wrapper(BS->CreateEvent, 5, EVT_NOTIFY_SIGNAL,
                                TPL_CALLBACK, AuditHttpEventNotify,
@@ -925,12 +940,15 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     status = uefi_call_wrapper(context->Http->Request, 2,
                                context->Http, &context->RequestToken);
     if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_REQUEST_REJECTED\r\n");
         AuditDestroyHttpContext(context, TRUE);
         return status;
     }
     context->RequestInFlight = TRUE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_REQUEST_SUBMITTED\r\n");
     if (!AuditWaitToken(context->Http, &context->RequestDone,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_REQUEST_TIMEOUT\r\n");
         if (!AuditCancelAndQuiesce(context, FALSE)) {
             return EFI_TIMEOUT; /* Keep token/event/body/context/child alive for safety. */
         }
@@ -938,6 +956,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         return EFI_TIMEOUT;
     }
     context->RequestInFlight = FALSE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_REQUEST_COMPLETE\r\n");
     if (EFI_ERROR(context->RequestToken.Status)) {
         status = context->RequestToken.Status;
         AuditDestroyHttpContext(context, TRUE);
@@ -952,12 +971,15 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     status = uefi_call_wrapper(context->Http->Response, 2,
                                context->Http, &context->ResponseToken);
     if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_REJECTED\r\n");
         AuditDestroyHttpContext(context, TRUE);
         return status;
     }
     context->ResponseInFlight = TRUE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_SUBMITTED\r\n");
     if (!AuditWaitToken(context->Http, &context->ResponseDone,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_TIMEOUT\r\n");
         if (!AuditCancelAndQuiesce(context, TRUE)) {
             return EFI_TIMEOUT; /* Retain the child and all token storage until quiescent. */
         }
@@ -965,6 +987,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         return EFI_TIMEOUT;
     }
     context->ResponseInFlight = FALSE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_COMPLETE\r\n");
     if (EFI_ERROR(context->ResponseToken.Status)) {
         status = context->ResponseToken.Status;
     } else if (context->ResponseData.StatusCode < 200 ||
