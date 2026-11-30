@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
-ROOT="$(cd "$(dirname "\${BASH_SOURCE[0]}")/.." && pwd)"
-OUT="\${1:-$ROOT/build/uefi-branding}"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OUT="${1:-$ROOT/build/uefi-branding}"
 SVG="$ROOT/assets/branding/svg/selectos-mark.svg"
 mkdir -p "$OUT"
 command -v python3 >/dev/null 2>&1 || { echo "ERROR: missing asset tool: python3" >&2; exit 1; }
@@ -17,8 +17,8 @@ else
   exit 1
 fi
 for size in 64 128; do
-  png="$OUT/selectos-mark-\${size}.png"
-  bmp="$OUT/selectos-mark-\${size}.bmp"
+  png="$OUT/selectos-mark-${size}.png"
+  bmp="$OUT/selectos-mark-${size}.bmp"
   if [[ "$RASTERIZER" == rsvg ]]; then
     rsvg-convert --format=png --width="$size" --height="$size" "$SVG" > "$png"
     if command -v magick >/dev/null 2>&1; then
@@ -30,9 +30,9 @@ for size in 64 128; do
       exit 1
     fi
   elif [[ "$RASTERIZER" == magick ]]; then
-    magick "$SVG" -background '#0b1430' -alpha remove -alpha off -resize "\${size}x\${size}!" -type TrueColor -depth 8 -define bmp:format=bmp3 "$bmp"
+    magick "$SVG" -background '#0b1430' -alpha remove -alpha off -resize "${size}x${size}!" -type TrueColor -depth 8 -define bmp:format=bmp3 "$bmp"
   else
-    convert "$SVG" -background '#0b1430' -alpha remove -alpha off -resize "\${size}x\${size}!" -type TrueColor -depth 8 -define bmp:format=bmp3 "$bmp"
+    convert "$SVG" -background '#0b1430' -alpha remove -alpha off -resize "${size}x${size}!" -type TrueColor -depth 8 -define bmp:format=bmp3 "$bmp"
   fi
   python3 - "$bmp" "$size" <<'PY'
 import struct, sys
