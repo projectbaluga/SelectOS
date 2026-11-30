@@ -19,13 +19,15 @@
     <text x="112" y="286" fill="#8fe3b1" font-size="19">SCAN COMPLETE · 6 SUPPORTED LOADERS FOUND</text>
     <text x="82" y="346" fill="#d3e2ec">Available operating-system loaders:</text>
     <rect x="68" y="372" width="1144" height="52" rx="5" fill="#183044" stroke="#37627a"/>
-    <text x="96" y="407" fill="#f2f7fa">1) Windows Boot Manager</text><text x="690" y="407" fill="#7796a8" font-size="18">\EFI\Microsoft\Boot\bootmgfw.efi</text>
-    <text x="96" y="458" fill="#d3e2ec">2) Ubuntu (GRUB)</text><text x="690" y="458" fill="#7796a8" font-size="18">\EFI\ubuntu\grubx64.efi</text>
-    <text x="96" y="509" fill="#d3e2ec">3) Debian (GRUB)</text><text x="690" y="509" fill="#7796a8" font-size="18">\EFI\debian\grubx64.efi</text>
-    <text x="96" y="560" fill="#d3e2ec">4) Fedora (shim)</text><text x="690" y="560" fill="#7796a8" font-size="18">\EFI\fedora\shimx64.efi</text>
-    <text x="96" y="611" fill="#d3e2ec">5) openSUSE (shim)</text><text x="690" y="611" fill="#7796a8" font-size="18">\EFI\opensuse\shim.efi</text>
-    <text x="96" y="662" fill="#d3e2ec">6) systemd-boot</text><text x="690" y="662" fill="#7796a8" font-size="18">\EFI\systemd\systemd-bootx64.efi</text>
+    <text x="96" y="392" fill="#f2f7fa">1) Windows Boot Manager</text><text x="690" y="407" fill="#7796a8" font-size="18">\EFI\Microsoft\Boot\bootmgfw.efi</text>
+    <text x="96" y="436" fill="#d3e2ec">2) Ubuntu (GRUB)</text><text x="690" y="458" fill="#7796a8" font-size="18">\EFI\ubuntu\grubx64.efi</text>
+    <text x="96" y="480" fill="#d3e2ec">3) Debian (GRUB)</text><text x="690" y="509" fill="#7796a8" font-size="18">\EFI\debian\grubx64.efi</text>
+    <text x="96" y="524" fill="#d3e2ec">4) Fedora (shim)</text><text x="690" y="560" fill="#7796a8" font-size="18">\EFI\fedora\shimx64.efi</text>
+    <text x="96" y="568" fill="#d3e2ec">5) openSUSE (shim)</text><text x="690" y="611" fill="#7796a8" font-size="18">\EFI\opensuse\shim.efi</text>
+    <text x="96" y="612" fill="#d3e2ec">6) systemd-boot</text><text x="690" y="662" fill="#7796a8" font-size="18">\EFI\systemd\systemd-bootx64.efi</text>
   </g>
+  <text x="82" y="648" fill="#91a7b5" font-family="ui-monospace,monospace" font-size="17">Firmware Secure Boot policy remains in force.</text>
+  <text x="82" y="675" fill="#91a7b5" font-family="ui-monospace,monospace" font-size="17">SelectOS does not bypass image signature checks.</text>
   <rect x="68" y="688" width="1144" height="38" rx="5" fill="#10251e" stroke="#32694c"/>
   <text x="88" y="714" fill="#a8e8c1" font-family="ui-monospace,monospace" font-size="19">Enter entry number, or q to return to GRUB: <tspan fill="#f4d27b">_</tspan></text>
 </svg>
