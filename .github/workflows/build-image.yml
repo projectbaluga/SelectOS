@@ -37,7 +37,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            gcc g++ make binutils gnu-efi parted dosfstools util-linux \
+            gcc g++ make binutils gnu-efi librsvg2-bin imagemagick parted dosfstools util-linux \
             gzip cpio busybox-static coreutils file qemu-system-x86 ovmf mtools \
             build-essential bc bison flex libssl-dev libelf-dev libncurses-dev \
             dwarves rsync curl xz-utils shim-signed grub-efi-amd64-signed \
