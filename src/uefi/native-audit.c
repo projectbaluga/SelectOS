@@ -988,45 +988,45 @@ EFI_STATUS SelectOSNativeAudit(EFI_HANDLE imageHandle,
     EFI_STATUS status;
     status = AuditReadConfig(imageHandle, configText, &configLength);
     if (EFI_ERROR(status)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_FAILED\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_FAILED\r\n");
         return status;
     }
-    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_OK\\r\\n");
+    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_OK\r\n");
     if (!SelectOSAuditParseConfig(configText, configLength, &config)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_FAILED\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_FAILED\r\n");
         return EFI_INVALID_PARAMETER;
     }
-    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_OK\\r\\n");
+    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_OK\r\n");
     if (ST == NULL || ST->RuntimeServices == NULL ||
         ST->RuntimeServices->GetTime == NULL) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_UNAVAILABLE\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_UNAVAILABLE\r\n");
         return EFI_UNSUPPORTED;
     }
     status = uefi_call_wrapper(ST->RuntimeServices->GetTime, 2, &time, NULL);
     if (EFI_ERROR(status)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_FAILED\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_FAILED\r\n");
         return status;
     }
     if (!AuditValidTime(&time)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_TIME_INVALID\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_TIME_INVALID\r\n");
         return EFI_INVALID_PARAMETER;
     }
-    AuditDiagnostic(L"SELECTOS_AUDIT_TIME_OK\\r\\n");
+    AuditDiagnostic(L"SELECTOS_AUDIT_TIME_OK\r\n");
     status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
                                SELECTOS_AUDIT_BODY_MAX, (VOID **)&payload);
     if (EFI_ERROR(status) || payload == NULL) return EFI_OUT_OF_RESOURCES;
     if (!AuditBuildPayload(&config, &time, selectedLabel, selectedPath,
                            payload, SELECTOS_AUDIT_BODY_MAX, &payloadLength)) {
-        AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_FAILED\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_FAILED\r\n");
         uefi_call_wrapper(BS->FreePool, 1, payload);
         return EFI_INVALID_PARAMETER;
     }
-    AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_OK\\r\\n");
+    AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_OK\r\n");
     status = AuditHttpPost(&config, payload, payloadLength);
     uefi_call_wrapper(BS->FreePool, 1, payload);
     if (EFI_ERROR(status))
-        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_FAILED\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_FAILED\r\n");
     else
-        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_OK\\r\\n");
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_OK\r\n");
     return status;
 }
