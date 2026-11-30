@@ -899,7 +899,7 @@ static BOOLEAN GraphicsPrepare(VOID) {
 #endif
     SelectOSGraphicsReady = TRUE;
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
-    LocalPrint(L"SELECTOS_GOP_READY\\r\\n");
+    LocalPrint(L"SELECTOS_GOP_READY\r\n");
 #endif
     return TRUE;
 }
