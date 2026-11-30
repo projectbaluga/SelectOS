@@ -62,6 +62,7 @@ fi
 install -m 0644 "${DIST}/select-native.img" "$MNT/boot/select.img"
 install -m 0644 "${ROOT}/config/grub-native.cfg" "$MNT/boot/grub/grub.cfg"
 install -m 0644 "${ROOT}/config/select.json" "$MNT/selectos.json"
+install -m 0644 "${ROOT}/config/select.json" "$MNT/EFI/SelectOS/select.json"
 touch "$MNT/gate.marker"
 if [[ -d "${ROOT}/icons" ]]; then cp -r "${ROOT}/icons/." "$MNT/icons/"; fi
 cat > "$MNT/SELECTOS-BUILD-INFO.txt" <<INFO
