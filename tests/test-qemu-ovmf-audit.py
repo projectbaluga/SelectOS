@@ -377,7 +377,7 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 raise RuntimeError("SMBIOS Type 2 manufacturer was not inventoried")
             entries = payload.get("boot_entries", [])
             expected_label = "Debian Test" if scenario == "ui-config" else "Ubuntu (GRUB)"
-            expected_path = "\\\\EFI\\\\debian\\\\grubx64.efi" if scenario == "ui-config" else "\\\\EFI\\\\ubuntu\\\\grubx64.efi"
+            expected_path = "\\EFI\\debian\\grubx64.efi" if scenario == "ui-config" else "\\EFI\\ubuntu\\grubx64.efi"
             if not entries or entries[0].get("label") != expected_label or \
                     entries[0].get("path") != expected_path or \
                     entries[0].get("selected") is not True:
