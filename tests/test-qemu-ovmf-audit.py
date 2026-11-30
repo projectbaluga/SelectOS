@@ -198,7 +198,7 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     run(["mkfs.vfat", "-F", "32", "-n", "SELECTOS", str(image)])
     for directory in (
         "::/EFI", "::/EFI/BOOT", "::/EFI/SelectOS", "::/EFI/ubuntu",
-        "::/EFI/debian", "::/EFI/Microsoft", "::/EFI/Microsoft/Boot",
+        "::/EFI/debian", "::/EFI/fedora", "::/EFI/Microsoft", "::/EFI/Microsoft/Boot",
         "::/boot", "::/boot/grub",
     ):
         run(["mmd", "-i", str(image), directory])
@@ -231,10 +231,12 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     run(["mcopy", "-i", str(image), str(manager), "::/EFI/SelectOS/selectos.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/ubuntu/grubx64.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/debian/grubx64.efi"])
+    if scenario in ("ui-config", "show-all"):
+        run(["mcopy", "-i", str(image), str(child), "::/EFI/fedora/shimx64.efi"])
     if scenario == "ui-config":
         run(["mcopy", "-i", str(image), str(child), "::/EFI/Microsoft/Boot/bootmgfw.efi"])
     run(["mcopy", "-i", str(image), str(config_file), "::/EFI/SelectOS/native-audit.conf"])
-    if scenario == "ui-config":
+    if scenario in ("ui-config", "show-all"):
         menu_config = {
             "brand": {"name": "Configured SelectOS", "subtitle": "OVMF menu regression"},
             "os": [
@@ -245,6 +247,14 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
             "hide": ["windows"],
             "show_all_entries": False,
         }
+        if scenario == "show-all":
+            menu_config = {
+                "brand": {"name": "Show All SelectOS", "subtitle": "all discovered entries"},
+                "os": [{"match": "ubuntu", "name": "Ubuntu First", "order": 1}],
+                "default": "ubuntu",
+                "hide": [],
+                "show_all_entries": True,
+            }
         menu_file = image.parent / "select.json"
         menu_file.write_text(json.dumps(menu_config), encoding="ascii")
         run(["mcopy", "-i", str(image), str(menu_file), "::/EFI/SelectOS/select.json"])
@@ -315,6 +325,9 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
             if "SELECTOS_MENU_DEFAULT_SELECTION=2" not in menu_output:
                 raise RuntimeError("select.json default did not preselect the ordered Ubuntu entry")
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey up"})
+        elif scenario == "show-all":
+            if "Show All SelectOS" not in menu_output or "Fedora (shim)" not in menu_output:
+                raise RuntimeError("show_all_entries did not include unconfigured discovered loaders")
         elif scenario in ("success", "malformed-config"):
             if "SelectOS" not in menu_output or "Multi-boot Selector" not in menu_output or "Broken" in menu_output:
                 raise RuntimeError("Missing/malformed select.json did not use branded fallback")
@@ -464,6 +477,8 @@ def main():
                      "success", success_server)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "ui-config", ui_server)
+            run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
+                     "show-all", None)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "no-network", None)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
