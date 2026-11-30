@@ -934,6 +934,8 @@ static VOID AuditFreeResponseBuffers(SELECTOS_HTTP_CONTEXT *context) {
     }
     if (context->ResponseMessage.Body != NULL) {
         uefi_call_wrapper(BS->FreePool, 1, context->ResponseMessage.Body);
+        if (context->ResponseMessage.Body == context->ResponseBody)
+            context->ResponseBody = NULL;
         context->ResponseMessage.Body = NULL;
     }
 }
@@ -1217,7 +1219,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     context->ResponseInFlight = FALSE;
     AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_RESPONSE_COMPLETE\r\n");
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
-    Print(L"SELECTOS_AUDIT_HTTP_RESPONSE_STATUS token=%r http=%u bytes=%u\\r\\n",
+    Print(L"SELECTOS_AUDIT_HTTP_RESPONSE_STATUS token=%r http=%u bytes=%u\r\n",
           context->ResponseToken.Status, context->ResponseData.StatusCode,
           context->ResponseMessage.BodyLength);
 #endif
