@@ -911,12 +911,12 @@ static VOID RenderMenu(UINTN selected) {
         else
             uefi_call_wrapper(ST->ConOut->SetCursorPosition,3,ST->ConOut,0,0);
         uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
-                          EFI_TEXT_ATTR(SELECTOS_TEXT_ACCENT,EFI_BLACK));
+                          EFI_TEXT_ATTR(SELECTOS_TEXT_ACCENT,SELECTOS_TEXT_BACKGROUND));
     }
     LocalPrint(L"%s\r\n",MenuBrandName);
     if (ST->ConOut != NULL)
         uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
-                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,SELECTOS_TEXT_BACKGROUND));
     LocalPrint(L"%s\r\n",MenuBrandSubtitle);
     LocalPrint(L"------------------------------------------------------------\r\n\r\n");
     SelectOSMenuStartRow = graphics ? 11 : 4;
@@ -928,7 +928,7 @@ static VOID RenderMenu(UINTN selected) {
                                   EFI_TEXT_ATTR(EFI_WHITE,SELECTOS_TEXT_SELECTED));
         } else if (ST->ConOut != NULL) {
             uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
-                              EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+                              EFI_TEXT_ATTR(EFI_LIGHTGRAY,SELECTOS_TEXT_BACKGROUND));
         }
         LocalPrint(L"  %u) %s",i+1,Entries[i].Label);
         if (Entries[i].Subtitle[0] != 0) LocalPrint(L"  — %s",Entries[i].Subtitle);
@@ -936,7 +936,7 @@ static VOID RenderMenu(UINTN selected) {
     }
     if (ST->ConOut != NULL)
         uefi_call_wrapper(ST->ConOut->SetAttribute,2,ST->ConOut,
-                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,EFI_BLACK));
+                          EFI_TEXT_ATTR(EFI_LIGHTGRAY,SELECTOS_TEXT_BACKGROUND));
     LocalPrint(L"\r\nFirmware Secure Boot policy remains in force.\r\n");
     LocalPrint(L"SelectOS does not bypass image signature checks.\r\n");
     LocalPrint(L"Use Up/Down and Enter; press q or Esc to return to GRUB.\r\n");
