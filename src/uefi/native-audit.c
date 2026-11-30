@@ -978,6 +978,10 @@ static VOID AuditDestroyHttpContext(SELECTOS_HTTP_CONTEXT *context,
                                     BOOLEAN destroyChild) {
     if (context == NULL) return;
     if (context->ResponseInFlight || context->RequestInFlight) return;
+    /* The HTTP protocol allocates response message buffers; release them only
+     * after token completion, but before resetting/destroying that child.
+     */
+    AuditFreeResponseBuffers(context);
     if (context->Http != NULL && context->Configured) {
         EFI_STATUS status = uefi_call_wrapper(context->Http->Configure, 2,
                                                context->Http, NULL);
@@ -994,7 +998,6 @@ static VOID AuditDestroyHttpContext(SELECTOS_HTTP_CONTEXT *context,
     }
     if (!AuditDestroyDhcp4(context->Dhcp)) return;
     context->Dhcp = NULL;
-    AuditFreeResponseBuffers(context);
     AuditCloseEvent(&context->RequestEvent);
     AuditCloseEvent(&context->ResponseEvent);
     if (context->Body != NULL)
