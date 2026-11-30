@@ -107,8 +107,19 @@ jobs:
             [[ "$unpacked" -eq 0 ]] || break
             reset_extracted
             echo "===== Trying $compressor -dc | cpio ====="
-            if ( set -o pipefail; "$compressor" -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
-              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            if [[ "$compressor" == "zstd" ]]; then
+              # cpio may report a dev/console mknod error even though the
+              # rest of the archive was extracted successfully. Run it as
+              # root, then judge success from the extracted contents.
+              ( set -o pipefail; zstd -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && sudo cpio -idmv) ) 2>&1 || true
+              sudo chown -R "$USER:$USER" "$WORK/extracted"
+              if [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]]; then
+                unpacked=1
+              fi
+            else
+              if ( set -o pipefail; "$compressor" -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
+                [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+              fi
             fi
           done
 
