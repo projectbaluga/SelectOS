@@ -326,6 +326,8 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 raise RuntimeError("show_all_entries=false did not filter unconfigured entries")
             if "SELECTOS_MENU_DEFAULT_SELECTION=2" not in menu_output:
                 raise RuntimeError("select.json default did not preselect the ordered Ubuntu entry")
+            if "SELECTOS_GOP_READY" not in menu_output:
+                raise RuntimeError("OVMF GOP path did not complete background and logo blits")
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey up"})
         elif scenario == "show-all":
             if "Show All SelectOS" not in menu_output or "Fedora (shim)" not in menu_output:
