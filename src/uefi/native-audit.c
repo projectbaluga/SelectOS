@@ -260,10 +260,17 @@ struct _SELECTOS_RNG_PROTOCOL {
     SELECTOS_RNG_GET GetRNG;
 };
 
+static UINT64 AuditReadTsc(VOID) {
+    UINT32 low, high;
+    __asm__ __volatile__("rdtsc" : "=a"(low), "=d"(high));
+    return ((UINT64)high << 32) | (UINT64)low;
+}
+
 static BOOLEAN AuditGenerateId(const EFI_TIME *time, CHAR8 output[64]) {
     UINT8 random[16];
     SELECTOS_RNG_PROTOCOL *rng = NULL;
     EFI_STATUS status;
+    BOOLEAN haveRandom = FALSE;
     static const CHAR8 hex[] = "0123456789abcdef";
     UINTN used = 0, i;
     if (time == NULL || output == NULL) return FALSE;
@@ -278,13 +285,34 @@ static BOOLEAN AuditGenerateId(const EFI_TIME *time, CHAR8 output[64]) {
     ID_CHAR('0' + time->Day / 10); ID_CHAR('0' + time->Day % 10);
     ID_CHAR('-');
 #undef ID_CHAR
+
     status = uefi_call_wrapper(BS->LocateProtocol, 3, &SelectOSRngGuid,
                                NULL, (VOID **)&rng);
-    if (EFI_ERROR(status) || rng == NULL || rng->GetRNG == NULL)
-        return FALSE;
-    status = uefi_call_wrapper(rng->GetRNG, 4, rng, NULL,
-                               sizeof(random), random);
-    if (EFI_ERROR(status)) return FALSE;
+    if (!EFI_ERROR(status) && rng != NULL && rng->GetRNG != NULL) {
+        status = uefi_call_wrapper(rng->GetRNG, 4, rng, NULL,
+                                   sizeof(random), random);
+        haveRandom = !EFI_ERROR(status);
+    }
+    if (!haveRandom) {
+        /* An audit ID is a deduplication key, not a credential. Some UEFI
+         * implementations omit EFI_RNG_PROTOCOL; use the x86 TSC as a
+         * per-boot fallback rather than suppressing the inventory upload.
+         */
+        UINT64 seed = AuditReadTsc() ^
+                      ((UINT64)time->Nanosecond << 17) ^
+                      ((UINT64)time->Year << 48) ^
+                      ((UINT64)time->Month << 40) ^
+                      ((UINT64)time->Day << 32) ^
+                      (UINT64)(UINTN)ST;
+        if (seed == 0) seed = 0x9e3779b97f4a7c15ULL;
+        for (i = 0; i < sizeof(random); ++i) {
+            seed ^= seed >> 12;
+            seed ^= seed << 25;
+            seed ^= seed >> 27;
+            seed *= 0x2545f4914f6cdd1dULL;
+            random[i] = (UINT8)(seed >> 56);
+        }
+    }
     for (i = 0; i < sizeof(random); ++i) {
         output[used++] = hex[random[i] >> 4];
         output[used++] = hex[random[i] & 0x0f];
@@ -292,6 +320,16 @@ static BOOLEAN AuditGenerateId(const EFI_TIME *time, CHAR8 output[64]) {
     output[used] = 0;
     return AuditId(output);
 }
+
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+static VOID AuditDiagnostic(const CHAR16 *message) {
+    if (ST != NULL && ST->ConOut != NULL && message != NULL)
+        uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut,
+                          (CHAR16 *)message);
+}
+#else
+#define AuditDiagnostic(message) ((VOID)0)
+#endif
 
 static VOID AuditAppendNumber(CHAR8 *output, UINTN *used, UINTN capacity,
                               UINTN value) {
@@ -949,23 +987,46 @@ EFI_STATUS SelectOSNativeAudit(EFI_HANDLE imageHandle,
     EFI_TIME time;
     EFI_STATUS status;
     status = AuditReadConfig(imageHandle, configText, &configLength);
-    if (EFI_ERROR(status)) return status;
-    if (!SelectOSAuditParseConfig(configText, configLength, &config))
+    if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_FAILED\\r\\n");
+        return status;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_READ_OK\\r\\n");
+    if (!SelectOSAuditParseConfig(configText, configLength, &config)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_FAILED\\r\\n");
         return EFI_INVALID_PARAMETER;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_CONFIG_PARSE_OK\\r\\n");
     if (ST == NULL || ST->RuntimeServices == NULL ||
-        ST->RuntimeServices->GetTime == NULL) return EFI_UNSUPPORTED;
+        ST->RuntimeServices->GetTime == NULL) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_UNAVAILABLE\\r\\n");
+        return EFI_UNSUPPORTED;
+    }
     status = uefi_call_wrapper(ST->RuntimeServices->GetTime, 2, &time, NULL);
-    if (EFI_ERROR(status)) return status;
-    if (!AuditValidTime(&time)) return EFI_INVALID_PARAMETER;
+    if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_GETTIME_FAILED\\r\\n");
+        return status;
+    }
+    if (!AuditValidTime(&time)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_TIME_INVALID\\r\\n");
+        return EFI_INVALID_PARAMETER;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_TIME_OK\\r\\n");
     status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
                                SELECTOS_AUDIT_BODY_MAX, (VOID **)&payload);
     if (EFI_ERROR(status) || payload == NULL) return EFI_OUT_OF_RESOURCES;
     if (!AuditBuildPayload(&config, &time, selectedLabel, selectedPath,
                            payload, SELECTOS_AUDIT_BODY_MAX, &payloadLength)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_FAILED\\r\\n");
         uefi_call_wrapper(BS->FreePool, 1, payload);
         return EFI_INVALID_PARAMETER;
     }
+    AuditDiagnostic(L"SELECTOS_AUDIT_PAYLOAD_OK\\r\\n");
     status = AuditHttpPost(&config, payload, payloadLength);
     uefi_call_wrapper(BS->FreePool, 1, payload);
+    if (EFI_ERROR(status))
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_FAILED\\r\\n");
+    else
+        AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_OK\\r\\n");
     return status;
 }
