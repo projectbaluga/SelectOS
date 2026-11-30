@@ -285,7 +285,10 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
 
         if scenario == "success":
             if server is None or not server.request_event.wait(2):
-                raise RuntimeError("UEFI did not POST an audit to the test receiver")
+                raise RuntimeError(
+                    "UEFI did not POST an audit to the test receiver; "
+                    "guest serial output follows:\n" + output[-12000:]
+                )
             record = server.request_record
             if record["method"] != "POST":
                 raise RuntimeError(f"Expected POST, got {record['method']}")
