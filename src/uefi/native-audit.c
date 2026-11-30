@@ -95,6 +95,8 @@ typedef struct {
     volatile BOOLEAN Done;
     BOOLEAN Configured;
     BOOLEAN Started;
+    UINT32 DiscoverTimeout[2];
+    UINT32 RequestTimeout[2];
 } SELECTOS_DHCP4_CONTEXT;
 
 static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
@@ -784,8 +786,6 @@ static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
     SELECTOS_DHCP4_CONTEXT *context = NULL;
     SELECTOS_DHCP4_CONFIG_DATA config;
     SELECTOS_DHCP4_MODE_DATA mode;
-    UINT32 discoverTimeout[2] = {1, 1};
-    UINT32 requestTimeout[2] = {1, 1};
     EFI_STATUS status;
     if (result == NULL || parent == NULL) return EFI_INVALID_PARAMETER;
     *result = NULL;
@@ -828,10 +828,14 @@ static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
     }
 
     SetMem(&config, sizeof(config), 0);
+    context->DiscoverTimeout[0] = 1;
+    context->DiscoverTimeout[1] = 1;
+    context->RequestTimeout[0] = 1;
+    context->RequestTimeout[1] = 1;
     config.DiscoverTryCount = 2;
-    config.DiscoverTimeout = discoverTimeout;
+    config.DiscoverTimeout = context->DiscoverTimeout;
     config.RequestTryCount = 2;
-    config.RequestTimeout = requestTimeout;
+    config.RequestTimeout = context->RequestTimeout;
     status = uefi_call_wrapper(context->Dhcp->Configure, 2,
                                context->Dhcp, &config);
     if (EFI_ERROR(status)) {
