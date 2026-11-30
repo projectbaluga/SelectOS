@@ -784,6 +784,9 @@ static VOID ApplyMenuConfig(VOID) {
                 DefaultSelection = i + 1; break;
             }
     }
+#ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
+    LocalPrint(L"SELECTOS_MENU_DEFAULT_SELECTION=%u\\r\\n",DefaultSelection);
+#endif
 }
 
 
