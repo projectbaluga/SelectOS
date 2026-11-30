@@ -244,8 +244,9 @@ static BOOLEAN AuditValidTime(const EFI_TIME *time) {
         time->Month < 1 || time->Month > 12 || time->Hour > 23 ||
         time->Minute > 59 || time->Second > 59 ||
         time->Nanosecond > 999999999 || time->Day < 1 ||
-        time->TimeZone == 2047 || time->TimeZone < -1440 ||
-        time->TimeZone > 1440 || (time->Daylight & ~3) != 0)
+        (time->TimeZone != 2047 &&
+         (time->TimeZone < -1440 || time->TimeZone > 1440)) ||
+        (time->Daylight & ~3) != 0)
         return FALSE;
     maximum = MonthDays[time->Month - 1];
     if (time->Month == 2 && AuditLeap(time->Year)) ++maximum;
@@ -375,7 +376,10 @@ static VOID AuditFormatTime(const EFI_TIME *time, CHAR8 output[40]) {
     TIME_CHAR('-'); TIME_TWO(time->Month); TIME_CHAR('-'); TIME_TWO(time->Day);
     TIME_CHAR('T'); TIME_TWO(time->Hour); TIME_CHAR(':');
     TIME_TWO(time->Minute); TIME_CHAR(':'); TIME_TWO(time->Second);
-    if (time->TimeZone == 0) {
+    /* UEFI uses 2047 when firmware has no configured UTC offset. Keep the
+     * timestamp RFC3339-parseable and disclose that its offset is unknown.
+     */
+    if (time->TimeZone == 0 || time->TimeZone == 2047) {
         TIME_CHAR('Z');
     } else {
         offset = (UINTN)(time->TimeZone < 0 ? -(INTN)time->TimeZone :
@@ -571,6 +575,8 @@ static BOOLEAN AuditBuildPayload(const SELECTOS_AUDIT_CONFIG *config,
     AUDIT_TEXT("{\"device_id\":"); AUDIT_JSON(config->device_id);
     AUDIT_TEXT(",\"audit_id\":"); AUDIT_JSON(auditId);
     AUDIT_TEXT(",\"collected_at\":"); AUDIT_JSON(timestamp);
+    AUDIT_TEXT(",\"time_zone_known\":");
+    AUDIT_TEXT(time->TimeZone == 2047 ? "false" : "true");
     AUDIT_TEXT(",\"manufacturer\":"); AUDIT_JSON(smbios.Type1Manufacturer);
     AUDIT_TEXT(",\"model\":"); AUDIT_JSON(smbios.Type1Product);
     AUDIT_TEXT(",\"firmware_vendor\":"); AUDIT_JSON(firmwareVendor);
@@ -949,7 +955,8 @@ EFI_STATUS SelectOSNativeAudit(EFI_HANDLE imageHandle,
     if (ST == NULL || ST->RuntimeServices == NULL ||
         ST->RuntimeServices->GetTime == NULL) return EFI_UNSUPPORTED;
     status = uefi_call_wrapper(ST->RuntimeServices->GetTime, 2, &time, NULL);
-    if (EFI_ERROR(status) || !AuditValidTime(&time)) return EFI_UNSUPPORTED;
+    if (EFI_ERROR(status)) return status;
+    if (!AuditValidTime(&time)) return EFI_INVALID_PARAMETER;
     status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
                                SELECTOS_AUDIT_BODY_MAX, (VOID **)&payload);
     if (EFI_ERROR(status) || payload == NULL) return EFI_OUT_OF_RESOURCES;
