@@ -300,7 +300,10 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
             if record["content_type"] != "application/json":
                 raise RuntimeError("UEFI audit did not use application/json")
             if "SELECTOS_AUDIT_POST_ACCEPTED" not in output:
-                raise RuntimeError("UEFI did not complete the successful audit response")
+                raise RuntimeError(
+                    "UEFI did not complete the successful audit response; "
+                    "guest serial output follows:\\n" + output[-12000:]
+                )
             if len(record["body"]) > 64 * 1024:
                 raise RuntimeError("UEFI audit JSON body exceeded 64 KiB")
             payload = json.loads(record["body"])
