@@ -43,6 +43,8 @@ typedef struct {
     BOOLEAN Configured;
     BOOLEAN RequestInFlight;
     BOOLEAN ResponseInFlight;
+    volatile BOOLEAN RequestDone;
+    volatile BOOLEAN ResponseDone;
     EFI_EVENT RequestEvent;
     EFI_EVENT ResponseEvent;
     SELECTOS_HTTP_TOKEN RequestToken;
@@ -626,25 +628,29 @@ static EFI_STATUS AuditReadConfig(EFI_HANDLE imageHandle, CHAR8 *buffer,
     return EFI_SUCCESS;
 }
 
+static VOID EFIAPI AuditHttpEventNotify(EFI_EVENT event, VOID *context) {
+    (void)event;
+    if (context != NULL) *(volatile BOOLEAN *)context = TRUE;
+}
+
 static BOOLEAN AuditWaitToken(SELECTOS_HTTP_PROTOCOL *http,
-                              EFI_EVENT event, UINTN timeoutMilliseconds) {
+                              volatile BOOLEAN *completed,
+                              UINTN timeoutMilliseconds) {
     UINTN elapsed;
     EFI_STATUS status;
+    if (completed == NULL) return FALSE;
     for (elapsed = 0; elapsed < timeoutMilliseconds; elapsed += 50) {
-        status = uefi_call_wrapper(BS->CheckEvent, 1, event);
-        if (!EFI_ERROR(status)) return TRUE;
-        if (status != EFI_NOT_READY) return FALSE;
+        if (*completed) return TRUE;
         if (http != NULL && http->Poll != NULL) {
             status = uefi_call_wrapper(http->Poll, 1, http);
             if (EFI_ERROR(status) && status != EFI_NOT_READY &&
                 status != EFI_NOT_FOUND) {
-                /* A poll error is advisory; the token event remains authoritative. */
+                /* The completion callback remains authoritative. */
             }
         }
         uefi_call_wrapper(BS->Stall, 1, 50000);
     }
-    status = uefi_call_wrapper(BS->CheckEvent, 1, event);
-    return !EFI_ERROR(status);
+    return *completed;
 }
 
 static VOID AuditConnectNetworkControllers(VOID) {
@@ -685,17 +691,17 @@ static VOID AuditCloseEvent(EFI_EVENT *event) {
 static BOOLEAN AuditCancelAndQuiesce(SELECTOS_HTTP_CONTEXT *context,
                                      BOOLEAN response) {
     SELECTOS_HTTP_TOKEN *token;
-    EFI_EVENT event;
+    volatile BOOLEAN *completed;
     BOOLEAN *inFlight;
     EFI_STATUS status;
     if (context == NULL) return TRUE;
     token = response ? &context->ResponseToken : &context->RequestToken;
-    event = response ? context->ResponseEvent : context->RequestEvent;
+    completed = response ? &context->ResponseDone : &context->RequestDone;
     inFlight = response ? &context->ResponseInFlight : &context->RequestInFlight;
     if (!*inFlight) return TRUE;
     status = uefi_call_wrapper(context->Http->Cancel, 2, context->Http, token);
     (void)status;
-    if (AuditWaitToken(context->Http, event, SELECTOS_HTTP_CANCEL_WAIT_MS)) {
+    if (AuditWaitToken(context->Http, completed, SELECTOS_HTTP_CANCEL_WAIT_MS)) {
         *inFlight = FALSE;
         return TRUE;
     }
@@ -821,14 +827,16 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     }
     context->Configured = TRUE;
 
-    status = uefi_call_wrapper(BS->CreateEvent, 5, 0, TPL_APPLICATION,
-                               NULL, NULL, &context->RequestEvent);
+    status = uefi_call_wrapper(BS->CreateEvent, 5, EVT_NOTIFY_SIGNAL,
+                               TPL_CALLBACK, AuditHttpEventNotify,
+                               (VOID *)&context->RequestDone, &context->RequestEvent);
     if (EFI_ERROR(status)) {
         AuditDestroyHttpContext(context, TRUE);
         return status;
     }
-    status = uefi_call_wrapper(BS->CreateEvent, 5, 0, TPL_APPLICATION,
-                               NULL, NULL, &context->ResponseEvent);
+    status = uefi_call_wrapper(BS->CreateEvent, 5, EVT_NOTIFY_SIGNAL,
+                               TPL_CALLBACK, AuditHttpEventNotify,
+                               (VOID *)&context->ResponseDone, &context->ResponseEvent);
     if (EFI_ERROR(status)) {
         AuditDestroyHttpContext(context, TRUE);
         return status;
@@ -858,7 +866,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         return status;
     }
     context->RequestInFlight = TRUE;
-    if (!AuditWaitToken(context->Http, context->RequestEvent,
+    if (!AuditWaitToken(context->Http, &context->RequestDone,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
         if (!AuditCancelAndQuiesce(context, FALSE)) {
             return EFI_TIMEOUT; /* Keep token/event/body/context/child alive for safety. */
@@ -885,7 +893,7 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         return status;
     }
     context->ResponseInFlight = TRUE;
-    if (!AuditWaitToken(context->Http, context->ResponseEvent,
+    if (!AuditWaitToken(context->Http, &context->ResponseDone,
                         SELECTOS_HTTP_TIMEOUT_MS)) {
         if (!AuditCancelAndQuiesce(context, TRUE)) {
             return EFI_TIMEOUT; /* Retain the child and all token storage until quiescent. */
