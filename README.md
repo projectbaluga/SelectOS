@@ -28,7 +28,7 @@ Think of SelectOS as a receptionist in a lobby: it welcomes you, checks which de
 ```mermaid
 flowchart TD
     A["Power on: SelectOS greets the user"] --> B["Read-only scan for installed OS loaders"]
-    B --> C["Show numbered menu"]
+    B --> C["Show branded configurable menu"]
     C --> D["User chooses an OS"]
     D --> E["Attempt one audit report to local Control Center"]
     E --> F{"Control Center responds?"}
@@ -47,7 +47,11 @@ The initial Native product scope is intentionally small: once per SelectOS start
 
 See [Native local one-time audit scope](docs/NATIVE-LOCAL-AUDIT-SCOPE.md) for the exact target and current implementation gaps.
 
-## Native UEFI menu configuration\n\nThe manager reads `\\EFI\\SelectOS\\select.json` from the same ESP volume it was loaded from. It supports `brand.name`/`brand.subtitle`, `os[]` match/name/subtitle/order rules, `default`, `hide[]`, and `show_all_entries`. A missing or malformed file falls back to the built-in SelectOS header and loader labels. The manager does not write configuration or NVRAM. The logo is generated at build time from `assets/branding/svg/selectos-mark.svg`, embedded in the EFI application, and rendered through GOP only when the protocol and blit operations succeed.\n\n## Boot components
+## Native UEFI menu configuration
+
+The manager reads `\EFI\SelectOS\select.json` from the same ESP volume it was loaded from. It supports `brand.name`/`brand.subtitle`, `os[]` match/name/subtitle/order rules, `default`, `hide[]`, and `show_all_entries`. A missing or malformed file falls back to the built-in SelectOS header and loader labels. The manager does not write configuration or NVRAM. The logo is generated at build time from `assets/branding/svg/selectos-mark.svg`, embedded in the EFI application, and rendered through GOP only when the protocol and blit operations succeed.
+
+## Boot components
 
 | Component | Current state |
 |---|---|
