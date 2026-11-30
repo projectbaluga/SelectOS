@@ -746,7 +746,7 @@ static BOOLEAN JsonParseConfig(CHAR8 *data, UINTN length) {
         else if (MenuContains(key,L"show_all_entries")) { if (!JsonBoolean(&j,&MenuConfig.ShowAllEntries)) return FALSE; }
         else if (!JsonSkipValue(&j,0)) return FALSE;
         JsonWhitespace(&j);
-        if (j.p < j.end && *j.p == ',') { ++j.p; continue; }
+        if (j.p < j.end && *j.p == ',') { ++j.p; JsonWhitespace(&j); if (j.p >= j.end || *j.p == '}') return FALSE; continue; }
         if (j.p < j.end && *j.p == '}') { ++j.p; break; }
         return FALSE;
     }
