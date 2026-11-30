@@ -19,20 +19,21 @@ jobs:
       - name: Install inspection dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y cpio file gzip xz-utils zstd lz4 initramfs-tools-core util-linux
+          sudo apt-get install -y cpio file gzip xz-utils zstd lz4 initramfs-tools-core util-linux squashfs-tools binwalk
 
       - name: Extract and inspect GATE.IMG
         shell: bash
         run: |
           set -Eeuo pipefail
-
           SOURCE="selectos-source.img.gz"
           [[ -s "$SOURCE" ]] || { echo "::error::Missing repository source image: $SOURCE"; exit 1; }
           gzip -t "$SOURCE"
 
           WORK="$(mktemp -d "$RUNNER_TEMP/initramfs-inspect.XXXXXX")"
           LOOP=""
+          IMAGE_MOUNT=""
           cleanup() {
+            if [[ -n "$IMAGE_MOUNT" ]]; then sudo umount "$IMAGE_MOUNT" 2>/dev/null || true; fi
             if [[ -n "$LOOP" ]]; then
               sudo umount "$WORK/source" 2>/dev/null || true
               sudo losetup -d "$LOOP" 2>/dev/null || true
@@ -40,16 +41,12 @@ jobs:
           }
           trap cleanup EXIT
 
-          mkdir -p "$WORK/source" "$WORK/extracted"
+          mkdir -p "$WORK/source" "$WORK/extracted" "$WORK/mnt"
           echo "Decompressing source disk image..."
           gzip -dc "$SOURCE" > "$WORK/source.img"
           LOOP="$(sudo losetup --find --show --partscan "$WORK/source.img")"
-
           PART="${LOOP}p1"
-          for attempt in {1..10}; do
-            [[ -b "$PART" ]] && break
-            sleep 1
-          done
+          for attempt in {1..10}; do [[ -b "$PART" ]] && break; sleep 1; done
           [[ -b "$PART" ]] || { echo "::error::Could not find source image partition $PART"; exit 1; }
 
           echo "Mounting partition 1 read-only..."
@@ -59,105 +56,126 @@ jobs:
           sudo chown "$USER:$USER" "$WORK/GATE.IMG"
 
           echo "===== GATE.IMG file identification ====="
-          file "$WORK/GATE.IMG"
+          FILE_INFO="$(file "$WORK/GATE.IMG" 2>&1 || true)"
+          echo "$FILE_INFO"
           echo "===== GATE.IMG header ====="
           od -An -tx1 -N32 "$WORK/GATE.IMG"
 
-          # Try each likely initramfs representation in a clean directory. A
-          # successful unpack must produce at least one filesystem entry.
           unpacked=0
-          try_cpio_stream() {
-            local label="$1"
-            shift
-            local dest="$WORK/extracted"
-            rm -rf "$dest"
-            mkdir -p "$dest"
-            echo "===== Trying $label cpio extraction ====="
-            if ( cd "$dest" && "$@" < "$WORK/GATE.IMG" ); then
-              :
-            fi
-          }
+          reset_extracted() { rm -rf "$WORK/extracted"; mkdir -p "$WORK/extracted"; }
 
-          # gzip-compressed cpio (the common initramfs format)
-          rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
+          reset_extracted
           echo "===== Trying gzip -dc | cpio ====="
           if ( set -o pipefail; gzip -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
-            unpacked=1
+            [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
           fi
 
-          # initramfs-tools can recognize multi-segment initramfs images.
-          if [[ "$unpacked" -eq 0 ]] && command -v unmkinitramfs >/dev/null 2>&1; then
-            rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
-            echo "===== Trying unmkinitramfs ====="
-            if unmkinitramfs "$WORK/GATE.IMG" "$WORK/extracted" 2>&1; then
+          if [[ "$unpacked" -eq 0 ]]; then
+            reset_extracted
+            echo "===== Trying unmkinitramfs --verbose (early-microcode capable) ====="
+            if unmkinitramfs --verbose "$WORK/GATE.IMG" "$WORK/extracted" 2>&1; then
               [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
             fi
           fi
 
-          # Try other common compressed cpio variants.
           for compressor in xz zstd lz4; do
             [[ "$unpacked" -eq 0 ]] || break
-            rm -rf "$WORK/extracted" && mkdir -p "$WORK/extracted"
+            reset_extracted
             echo "===== Trying $compressor -dc | cpio ====="
             if ( set -o pipefail; "$compressor" -dc "$WORK/GATE.IMG" | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
-              unpacked=1
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
             fi
           done
 
-          # lsinitramfs is a useful format probe/listing fallback; it does not
-          # itself extract files, so retain its output in the Actions log.
-          if [[ "$unpacked" -eq 0 ]] && command -v lsinitramfs >/dev/null 2>&1; then
+          if [[ "$unpacked" -eq 0 ]]; then
+            reset_extracted
+            echo "===== Trying uncompressed cpio ====="
+            if ( cd "$WORK/extracted" && cpio -idmv < "$WORK/GATE.IMG" ) 2>&1; then
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            fi
+          fi
+
+          if [[ "$unpacked" -eq 0 ]]; then
+            reset_extracted
+            echo "===== Trying squashfs via unsquashfs ====="
+            if unsquashfs -d "$WORK/extracted" "$WORK/GATE.IMG" 2>&1; then
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            fi
+          fi
+
+          if [[ "$unpacked" -eq 0 ]] && echo "$FILE_INFO" | grep -qiE 'ext[234] filesystem'; then
+            echo "===== Trying sudo mount -o loop,ro (ext family) ====="
+            if sudo mount -o loop,ro "$WORK/GATE.IMG" "$WORK/mnt" 2>&1; then
+              sudo cp -a "$WORK/mnt/." "$WORK/extracted/"
+              sudo umount "$WORK/mnt"
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            fi
+          fi
+          if [[ "$unpacked" -eq 0 ]] && echo "$FILE_INFO" | grep -qi 'EROFS'; then
+            echo "===== Trying read-only EROFS loop mount ====="
+            if sudo mount -t erofs -o loop,ro "$WORK/GATE.IMG" "$WORK/mnt" 2>&1; then
+              sudo cp -a "$WORK/mnt/." "$WORK/extracted/"
+              sudo umount "$WORK/mnt"
+              [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]] && unpacked=1
+            fi
+          fi
+
+          echo "===== binwalk signature scan ====="
+          BINWALK_LOG="$WORK/binwalk.txt"
+          binwalk "$WORK/GATE.IMG" 2>&1 | tee "$BINWALK_LOG" || true
+
+          if [[ "$unpacked" -eq 0 ]]; then
+            echo "===== Scanning gzip magic offsets (1f 8b), carving and retrying ====="
+            while IFS=: read -r offset _; do
+              [[ "$offset" =~ ^[0-9]+$ ]] || continue
+              [[ "$offset" -eq 0 ]] && continue
+              echo "----- gzip stream at offset $offset -----"
+              reset_extracted
+              if ( set -o pipefail; dd if="$WORK/GATE.IMG" bs=1 skip="$offset" status=none | gzip -dc | (cd "$WORK/extracted" && cpio -idmv) ) 2>&1; then
+                if [[ -n "$(find "$WORK/extracted" -mindepth 1 -print -quit)" ]]; then unpacked=1; break; fi
+              fi
+            done < <(grep -aob $'\x1f\x8b' "$WORK/GATE.IMG" || true)
+          fi
+
+          if [[ "$unpacked" -eq 0 ]]; then
             echo "===== Trying lsinitramfs listing ====="
             lsinitramfs "$WORK/GATE.IMG" 2>&1 || true
           fi
 
-          if [[ "$unpacked" -eq 0 ]]; then
-            echo "::error::Could not unpack GATE.IMG with gzip/cpio, unmkinitramfs, xz, zstd, or lz4."
-            exit 1
-          fi
-
           ROOT="$WORK/extracted"
-          echo "===== Extraction succeeded; top-level contents ====="
-          find "$ROOT" -maxdepth 3 -print | sort
+          if [[ "$unpacked" -eq 0 ]]; then
+            echo "::warning::No supported extractor unpacked GATE.IMG; continuing with diagnostics and partial output."
+            echo "===== Unpack failure diagnostics: file output ====="
+            echo "$FILE_INFO"
+            echo "===== Unpack failure diagnostics: binwalk results ====="
+            cat "$BINWALK_LOG" 2>/dev/null || true
+          else
+            echo "===== Extraction succeeded; top-level contents ====="
+          fi
+          find "$ROOT" -maxdepth 3 -print | sort || true
 
           cd "$ROOT"
           echo "===== Executable files ====="
-          find . -type f -executable -print
-
+          find . -type f -executable -print || true
           echo "===== Gbox/login/config keyword search ====="
           grep -RinE 'gbox|login|account|domain|auth|sign.?in' . --exclude='*.so' 2>&1 || true
-
           echo "===== gate.json / gate.marker references ====="
           grep -RinE 'gate\.json|gate\.marker' . 2>&1 || true
-
           echo "===== Executable strings matching authentication keywords ====="
           while IFS= read -r -d '' executable; do
             echo "----- strings: $executable -----"
             strings "$executable" 2>/dev/null | grep -iE 'gbox|login|account|domain|authentication|sign in' || true
           done < <(find . -type f -executable -print0)
-
           echo "===== /init contents ====="
-          if [[ -f ./init ]]; then
-            cat ./init
-          else
-            echo "No ./init file at extraction root."
-          fi
-
+          if [[ -f ./init ]]; then cat ./init; else echo "No ./init file at extraction root."; fi
           echo "===== Startup scripts under /bin, /sbin, /etc/init.d ====="
           find ./bin ./sbin ./etc/init.d -type f 2>/dev/null | sort | while IFS= read -r script; do
             echo "----- $script -----"
             case "$script" in
-              *.sh|*/init.d/*|*/rc*|*/S[0-9][0-9]*)
-                cat "$script" 2>/dev/null || true
-                ;;
-              *)
-                if file "$script" | grep -qiE 'script|text'; then
-                  cat "$script" 2>/dev/null || true
-                fi
-                ;;
+              *.sh|*/init.d/*|*/rc*|*/S[0-9][0-9]*) cat "$script" 2>/dev/null || true ;;
+              *) if file "$script" | grep -qiE 'script|text'; then cat "$script" 2>/dev/null || true; fi ;;
             esac
           done
-
           echo "===== Inspection complete (read-only; no image/build outputs modified) ====="
 
   build:
