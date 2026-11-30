@@ -19,6 +19,10 @@ static EFI_GUID SelectOSHttpServiceBindingGuid =
     EFI_HTTP_SERVICE_BINDING_PROTOCOL_GUID;
 static EFI_GUID SelectOSHttpProtocolGuid =
     EFI_HTTP_PROTOCOL_GUID;
+static EFI_GUID SelectOSDhcp4ServiceBindingGuid =
+    {0x9d9a39d8,0xbd42,0x4a73,{0xa4,0xd5,0x8e,0xe9,0x4b,0xe1,0x13,0x80}};
+static EFI_GUID SelectOSDhcp4ProtocolGuid =
+    {0x8a219718,0x4ef5,0x4761,{0x91,0xc8,0xc0,0xf0,0x4b,0xda,0x9e,0x56}};
 static EFI_GUID SelectOSSimpleNetworkGuid =
     EFI_SIMPLE_NETWORK_PROTOCOL_GUID;
 /* PCI I/O discovery starts NIC drivers that have not installed SNP yet. */
@@ -39,9 +43,68 @@ typedef struct {
     CHAR8 Type2Serial[129];
 } SELECTOS_SMBIOS_INVENTORY;
 
+typedef struct _SELECTOS_DHCP4_PROTOCOL SELECTOS_DHCP4_PROTOCOL;
+typedef struct {
+    UINT32 DiscoverTryCount;
+    UINT32 *DiscoverTimeout;
+    UINT32 RequestTryCount;
+    UINT32 *RequestTimeout;
+    UINT8 ClientAddress[4];
+    VOID *Dhcp4Callback;
+    VOID *CallbackContext;
+    UINT32 OptionCount;
+    VOID **OptionList;
+} SELECTOS_DHCP4_CONFIG_DATA;
+
+typedef struct {
+    UINT32 State;
+    SELECTOS_DHCP4_CONFIG_DATA ConfigData;
+    UINT8 ClientAddress[4];
+    UINT8 ClientMacAddress[32];
+    UINT8 ServerAddress[4];
+    UINT8 RouterAddress[4];
+    UINT8 SubnetMask[4];
+    UINT32 LeaseTime;
+    VOID *ReplyPacket;
+} SELECTOS_DHCP4_MODE_DATA;
+
+typedef EFI_STATUS (EFIAPI *SELECTOS_DHCP4_GET_MODE_DATA)(
+    SELECTOS_DHCP4_PROTOCOL *, SELECTOS_DHCP4_MODE_DATA *);
+typedef EFI_STATUS (EFIAPI *SELECTOS_DHCP4_CONFIGURE)(
+    SELECTOS_DHCP4_PROTOCOL *, SELECTOS_DHCP4_CONFIG_DATA *);
+typedef EFI_STATUS (EFIAPI *SELECTOS_DHCP4_START)(
+    SELECTOS_DHCP4_PROTOCOL *, EFI_EVENT);
+typedef EFI_STATUS (EFIAPI *SELECTOS_DHCP4_ACTION)(SELECTOS_DHCP4_PROTOCOL *);
+struct _SELECTOS_DHCP4_PROTOCOL {
+    SELECTOS_DHCP4_GET_MODE_DATA GetModeData;
+    SELECTOS_DHCP4_CONFIGURE Configure;
+    SELECTOS_DHCP4_START Start;
+    SELECTOS_DHCP4_ACTION RenewRebind;
+    SELECTOS_DHCP4_ACTION Release;
+    SELECTOS_DHCP4_ACTION Stop;
+    VOID *Build;
+    VOID *TransmitReceive;
+    VOID *Parse;
+};
+
+typedef struct {
+    SELECTOS_SERVICE_BINDING *ServiceBinding;
+    SELECTOS_DHCP4_PROTOCOL *Dhcp;
+    EFI_HANDLE Child;
+    EFI_EVENT Event;
+    volatile BOOLEAN Done;
+    BOOLEAN Configured;
+    BOOLEAN Started;
+} SELECTOS_DHCP4_CONTEXT;
+
+static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
+                                    SELECTOS_DHCP4_CONTEXT **result);
+static VOID AuditDestroyDhcp4(SELECTOS_DHCP4_CONTEXT *context);
+
 typedef struct {
     SELECTOS_SERVICE_BINDING *ServiceBinding;
     SELECTOS_HTTP_PROTOCOL *Http;
+    SELECTOS_DHCP4_CONTEXT *Dhcp;
     EFI_HANDLE Child;
     BOOLEAN Configured;
     BOOLEAN RequestInFlight;
@@ -680,6 +743,129 @@ static VOID EFIAPI AuditHttpEventNotify(EFI_EVENT event, VOID *context) {
     if (context != NULL) *(volatile BOOLEAN *)context = TRUE;
 }
 
+static VOID AuditDestroyDhcp4(SELECTOS_DHCP4_CONTEXT *context) {
+    EFI_STATUS status;
+    if (context == NULL) return;
+    if (context->Dhcp != NULL && context->Started && context->Dhcp->Stop != NULL) {
+        status = uefi_call_wrapper(context->Dhcp->Stop, 1, context->Dhcp);
+        if (EFI_ERROR(status) && status != EFI_NOT_STARTED) return;
+        context->Started = FALSE;
+    }
+    if (context->Dhcp != NULL && context->Configured &&
+        context->Dhcp->Configure != NULL) {
+        status = uefi_call_wrapper(context->Dhcp->Configure, 2,
+                                   context->Dhcp, NULL);
+        if (EFI_ERROR(status)) return;
+        context->Configured = FALSE;
+    }
+    AuditCloseEvent(&context->Event);
+    if (context->Child != NULL && context->ServiceBinding != NULL &&
+        context->ServiceBinding->DestroyChild != NULL) {
+        status = uefi_call_wrapper(context->ServiceBinding->DestroyChild, 2,
+                                   context->ServiceBinding, context->Child);
+        if (EFI_ERROR(status)) return;
+        context->Child = NULL;
+    }
+    uefi_call_wrapper(BS->FreePool, 1, context);
+}
+
+/* Acquire a transient DHCP lease for the exact controller that owns the
+ * HTTP Service Binding child. This only creates/stops boot-services protocol
+ * children; it does not persist network settings in firmware variables.
+ */
+static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
+                                    SELECTOS_DHCP4_CONTEXT **result) {
+    SELECTOS_SERVICE_BINDING *binding = NULL;
+    SELECTOS_DHCP4_CONTEXT *context = NULL;
+    SELECTOS_DHCP4_CONFIG_DATA config;
+    SELECTOS_DHCP4_MODE_DATA mode;
+    UINT32 discoverTimeout[2] = {1, 1};
+    UINT32 requestTimeout[2] = {1, 1};
+    EFI_STATUS status;
+    if (result == NULL || parent == NULL) return EFI_INVALID_PARAMETER;
+    *result = NULL;
+
+    status = uefi_call_wrapper(BS->HandleProtocol, 3, parent,
+                               &SelectOSDhcp4ServiceBindingGuid,
+                               (VOID **)&binding);
+    if (EFI_ERROR(status) || binding == NULL ||
+        binding->CreateChild == NULL || binding->DestroyChild == NULL)
+        return EFI_NOT_FOUND;
+
+    status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
+                               sizeof(*context), (VOID **)&context);
+    if (EFI_ERROR(status) || context == NULL) return EFI_OUT_OF_RESOURCES;
+    SetMem(context, sizeof(*context), 0);
+    context->ServiceBinding = binding;
+
+    status = uefi_call_wrapper(binding->CreateChild, 2, binding,
+                               &context->Child);
+    if (EFI_ERROR(status) || context->Child == NULL) {
+        AuditDestroyDhcp4(context);
+        return EFI_NOT_FOUND;
+    }
+    status = uefi_call_wrapper(BS->HandleProtocol, 3, context->Child,
+                               &SelectOSDhcp4ProtocolGuid,
+                               (VOID **)&context->Dhcp);
+    if (EFI_ERROR(status) || context->Dhcp == NULL ||
+        context->Dhcp->Configure == NULL || context->Dhcp->Start == NULL ||
+        context->Dhcp->GetModeData == NULL) {
+        AuditDestroyDhcp4(context);
+        return EFI_UNSUPPORTED;
+    }
+
+    status = uefi_call_wrapper(BS->CreateEvent, 5, EVT_NOTIFY_SIGNAL,
+                               TPL_CALLBACK, AuditHttpEventNotify,
+                               (VOID *)&context->Done, &context->Event);
+    if (EFI_ERROR(status)) {
+        AuditDestroyDhcp4(context);
+        return status;
+    }
+
+    SetMem(&config, sizeof(config), 0);
+    config.DiscoverTryCount = 2;
+    config.DiscoverTimeout = discoverTimeout;
+    config.RequestTryCount = 2;
+    config.RequestTimeout = requestTimeout;
+    status = uefi_call_wrapper(context->Dhcp->Configure, 2,
+                               context->Dhcp, &config);
+    if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_CONFIGURE_FAILED\r\n");
+        AuditDestroyDhcp4(context);
+        return status;
+    }
+    context->Configured = TRUE;
+
+    status = uefi_call_wrapper(context->Dhcp->Start, 2,
+                               context->Dhcp, context->Event);
+    if (EFI_ERROR(status)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_START_FAILED\r\n");
+        AuditDestroyDhcp4(context);
+        return status;
+    }
+    context->Started = TRUE;
+    AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_STARTED\r\n");
+
+    if (!AuditWaitToken(NULL, &context->Done, 6000)) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_TIMEOUT\r\n");
+        AuditDestroyDhcp4(context);
+        return EFI_TIMEOUT;
+    }
+    SetMem(&mode, sizeof(mode), 0);
+    status = uefi_call_wrapper(context->Dhcp->GetModeData, 2,
+                               context->Dhcp, &mode);
+    if (EFI_ERROR(status) || mode.State != 4 ||
+        (mode.ClientAddress[0] | mode.ClientAddress[1] |
+         mode.ClientAddress[2] | mode.ClientAddress[3]) == 0) {
+        AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_NOT_BOUND\r\n");
+        AuditDestroyDhcp4(context);
+        return EFI_NO_MAPPING;
+    }
+    AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_BOUND\r\n");
+    *result = context;
+    return EFI_SUCCESS;
+}
+
 static BOOLEAN AuditWaitToken(SELECTOS_HTTP_PROTOCOL *http,
                               volatile BOOLEAN *completed,
                               UINTN timeoutMilliseconds) {
@@ -784,6 +970,8 @@ static VOID AuditDestroyHttpContext(SELECTOS_HTTP_CONTEXT *context,
     if (context->ResponseInFlight || context->RequestInFlight) return;
     if (context->Http != NULL && context->Configured)
         uefi_call_wrapper(context->Http->Configure, 2, context->Http, NULL);
+    AuditDestroyDhcp4(context->Dhcp);
+    context->Dhcp = NULL;
     if (destroyChild && context->Child != NULL &&
         context->ServiceBinding != NULL &&
         context->ServiceBinding->DestroyChild != NULL)
@@ -821,18 +1009,28 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
         SELECTOS_SERVICE_BINDING *binding = NULL;
         EFI_HANDLE child = NULL;
         SELECTOS_HTTP_PROTOCOL *http = NULL;
+        SELECTOS_DHCP4_CONTEXT *dhcpContext = NULL;
         status = uefi_call_wrapper(BS->HandleProtocol, 3, serviceHandles[i],
                                    &SelectOSHttpServiceBindingGuid,
                                    (VOID **)&binding);
         if (EFI_ERROR(status) || binding == NULL || binding->CreateChild == NULL ||
             binding->DestroyChild == NULL) continue;
+        status = AuditAcquireDhcp4(serviceHandles[i], &dhcpContext);
+        if (EFI_ERROR(status) || dhcpContext == NULL) {
+            AuditDiagnostic(L"SELECTOS_AUDIT_DHCP_UNAVAILABLE\r\n");
+            continue;
+        }
         status = uefi_call_wrapper(binding->CreateChild, 2, binding, &child);
-        if (EFI_ERROR(status) || child == NULL) continue;
+        if (EFI_ERROR(status) || child == NULL) {
+            AuditDestroyDhcp4(dhcpContext);
+            continue;
+        }
         AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_CHILD_CREATED\r\n");
         status = uefi_call_wrapper(BS->HandleProtocol, 3, child,
                                    &SelectOSHttpProtocolGuid, (VOID **)&http);
         if (EFI_ERROR(status) || http == NULL) {
             uefi_call_wrapper(binding->DestroyChild, 2, binding, child);
+            AuditDestroyDhcp4(dhcpContext);
             continue;
         }
         AuditDiagnostic(L"SELECTOS_AUDIT_HTTP_PROTOCOL_FOUND\r\n");
@@ -841,10 +1039,12 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
                                    sizeof(*context), (VOID **)&context);
         if (EFI_ERROR(status) || context == NULL) {
             uefi_call_wrapper(binding->DestroyChild, 2, binding, child);
+            AuditDestroyDhcp4(dhcpContext);
             break;
         }
         SetMem(context, sizeof(*context), 0);
         context->ServiceBinding = binding;
+        context->Dhcp = dhcpContext;
         context->Child = child;
         context->Http = http;
         status = uefi_call_wrapper(BS->AllocatePool, 3, EfiBootServicesData,
