@@ -322,6 +322,8 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 raise RuntimeError("Configured brand or ordered OS names were not rendered")
             if "Windows Boot Manager" in menu_output:
                 raise RuntimeError("select.json hide rule did not hide Windows")
+            if "Fedora (shim)" in menu_output:
+                raise RuntimeError("show_all_entries=false did not filter unconfigured entries")
             if "SELECTOS_MENU_DEFAULT_SELECTION=2" not in menu_output:
                 raise RuntimeError("select.json default did not preselect the ordered Ubuntu entry")
             qmp_command(stream, "human-monitor-command", {"command-line": "sendkey up"})
