@@ -1106,7 +1106,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
         { CHAR16 Marker[] = L"SELECTOS_LOOP_ENTERED\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker); }
 #endif
-        UINTN i, Selection;
+        UINTN Selection;
         EFI_STATUS Status;
 #ifndef SELECTOS_QEMU_TEST_DIAGNOSTICS
         uefi_call_wrapper(ST->ConOut->ClearScreen, 1, ST->ConOut);
