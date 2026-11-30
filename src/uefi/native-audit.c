@@ -100,6 +100,11 @@ typedef struct {
 static EFI_STATUS AuditAcquireDhcp4(EFI_HANDLE parent,
                                     SELECTOS_DHCP4_CONTEXT **result);
 static VOID AuditDestroyDhcp4(SELECTOS_DHCP4_CONTEXT *context);
+static VOID EFIAPI AuditHttpEventNotify(EFI_EVENT event, VOID *context);
+static BOOLEAN AuditWaitToken(SELECTOS_HTTP_PROTOCOL *http,
+                              volatile BOOLEAN *completed,
+                              UINTN timeoutMilliseconds);
+static VOID AuditCloseEvent(EFI_EVENT *event);
 
 typedef struct {
     SELECTOS_SERVICE_BINDING *ServiceBinding;
