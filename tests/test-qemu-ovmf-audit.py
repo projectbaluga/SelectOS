@@ -95,6 +95,8 @@ def build_efi(work):
         if not (library_dir / library).is_file():
             raise RuntimeError(f"GNU-EFI library missing: {library_dir / library}")
 
+    run(["bash", str(ROOT / "scripts/prepare-uefi-assets.sh"), str(work / "branding")])
+
     common = [
         "gcc",
         "-I/usr/include/efi",
@@ -111,7 +113,8 @@ def build_efi(work):
     manager_obj = work / "boot-manager.o"
     audit_obj = work / "native-audit.o"
     child_obj = work / "handoff-child.o"
-    run(common + ["-DSELECTOS_QEMU_TEST_DIAGNOSTICS", "-c",
+    run(common + ["-DSELECTOS_QEMU_TEST_DIAGNOSTICS", "-DSELECTOS_BRANDING_ASSETS",
+                  "-I", str(work / "branding"), "-c",
                   str(ROOT / "src/uefi/boot-manager.c"), "-o", str(manager_obj)])
     run(common + ["-DSELECTOS_QEMU_TEST_DIAGNOSTICS", "-c",
                   str(ROOT / "src/uefi/native-audit.c"), "-o", str(audit_obj)])
@@ -195,6 +198,7 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     run(["mkfs.vfat", "-F", "32", "-n", "SELECTOS", str(image)])
     for directory in (
         "::/EFI", "::/EFI/BOOT", "::/EFI/SelectOS", "::/EFI/ubuntu",
+        "::/EFI/debian", "::/EFI/Microsoft", "::/EFI/Microsoft/Boot",
         "::/boot", "::/boot/grub",
     ):
         run(["mmd", "-i", str(image), directory])
@@ -226,7 +230,27 @@ def make_image(image, manager, child, bootstrap_grub, scenario, port):
     run(["mcopy", "-i", str(image), str(grub_cfg), "::/boot/grub/grub.cfg"])
     run(["mcopy", "-i", str(image), str(manager), "::/EFI/SelectOS/selectos.efi"])
     run(["mcopy", "-i", str(image), str(child), "::/EFI/ubuntu/grubx64.efi"])
+    run(["mcopy", "-i", str(image), str(child), "::/EFI/debian/grubx64.efi"])
+    run(["mcopy", "-i", str(image), str(child), "::/EFI/Microsoft/Boot/bootmgfw.efi"])
     run(["mcopy", "-i", str(image), str(config_file), "::/EFI/SelectOS/native-audit.conf"])
+    if scenario == "ui-config":
+        menu_config = {
+            "brand": {"name": "Configured SelectOS", "subtitle": "OVMF menu regression"},
+            "os": [
+                {"match": "ubuntu", "name": "Ubuntu Test", "subtitle": "second by order", "order": 2},
+                {"match": "debian", "name": "Debian Test", "subtitle": "first by order", "order": 1},
+            ],
+            "default": "ubuntu",
+            "hide": ["windows"],
+            "show_all_entries": False,
+        }
+        menu_file = image.parent / "select.json"
+        menu_file.write_text(json.dumps(menu_config), encoding="ascii")
+        run(["mcopy", "-i", str(image), str(menu_file), "::/EFI/SelectOS/select.json"])
+    elif scenario == "malformed-config":
+        menu_file = image.parent / "select.json"
+        menu_file.write_text('{"brand":{"name":"Broken"},"os":[}', encoding="ascii")
+        run(["mcopy", "-i", str(image), str(menu_file), "::/EFI/SelectOS/select.json"])
 
 
 def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
@@ -280,13 +304,22 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
 
         wait_for_serial(proc, serial_log, "SELECTOS_SCAN_ENTRIES_FOUND")
         wait_for_serial(proc, serial_log, "Enter entry number")
-        qmp_command(stream, "human-monitor-command", {"command-line": "sendkey 1"})
+        if scenario == "ui-config":
+            if "Configured SelectOS" not in serial_log.read_text(errors="replace") or \
+                    "Debian Test" not in serial_log.read_text(errors="replace") or \
+                    "Ubuntu Test" not in serial_log.read_text(errors="replace"):
+                raise RuntimeError("Configured brand or ordered OS names were not rendered")
+            if "Windows Boot Manager" in serial_log.read_text(errors="replace"):
+                raise RuntimeError("select.json hide rule did not hide Windows")
+            qmp_command(stream, "human-monitor-command", {"command-line": "sendkey up"})
+        else:
+            qmp_command(stream, "human-monitor-command", {"command-line": "sendkey 1"})
         time.sleep(0.3)
         qmp_command(stream, "human-monitor-command", {"command-line": "sendkey ret"})
         child_at = wait_for_child(image, proc)
         output = serial_log.read_text(errors="replace")
 
-        if scenario == "success":
+        if scenario in ("success", "ui-config"):
             if server is None or not server.request_event.wait(2):
                 raise RuntimeError(
                     "UEFI did not POST an audit to the test receiver; "
@@ -410,14 +443,19 @@ def main():
         work = Path(temporary)
         manager, child = build_efi(work)
         success_server = AuditServer()
+        ui_server = AuditServer()
         timeout_server = AuditServer(delay=8)
         success_thread = threading.Thread(target=success_server.serve_forever, daemon=True)
+        ui_thread = threading.Thread(target=ui_server.serve_forever, daemon=True)
         timeout_thread = threading.Thread(target=timeout_server.serve_forever, daemon=True)
         success_thread.start()
+        ui_thread.start()
         timeout_thread.start()
         try:
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "success", success_server)
+            run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
+                     "ui-config", ui_server)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                      "no-network", None)
             run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
@@ -428,8 +466,10 @@ def main():
                      "malformed-config", None)
         finally:
             success_server.shutdown()
+            ui_server.shutdown()
             timeout_server.shutdown()
             success_server.server_close()
+            ui_server.server_close()
             timeout_server.server_close()
     print("QEMU/OVMF Native audit and fail-open tests passed.")
 
