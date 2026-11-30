@@ -301,6 +301,11 @@ def run_case(work, firmware, vars_template, manager, child, bootstrap_grub,
                 raise RuntimeError("X-SelectOS-Audit-Token did not match the configured token")
             if record["content_type"] != "application/json":
                 raise RuntimeError("UEFI audit did not use application/json")
+            if record["content_length"] != str(len(record["body"])):
+                raise RuntimeError(
+                    f"Content-Length mismatch: header={record['content_length']!r}, "
+                    f"body={len(record['body'])}"
+                )
             if "SELECTOS_AUDIT_POST_ACCEPTED" not in output:
                 raise RuntimeError(
                     "UEFI did not complete the successful audit response; "
