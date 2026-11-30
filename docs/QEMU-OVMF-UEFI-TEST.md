@@ -49,8 +49,8 @@ then boots both under OVMF. The positive case receives a real guest-originated
 HTTP POST and asserts the POST method, `/v1/native/audits` path,
 `X-SelectOS-Audit-Token`, JSON content type/body limit, firmware and SMBIOS
 inventory, and selected boot-entry label/path. Separate boots prove the child
-still launches with no network device, a receiver that delays its response
-past the HTTP timeout, and malformed sender configuration.
+still launches with no network device, an unreachable receiver, a receiver that
+delays its response past the HTTP timeout, and malformed sender configuration.
 
 Run with:
 
