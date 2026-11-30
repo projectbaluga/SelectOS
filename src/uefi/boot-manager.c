@@ -874,7 +874,8 @@ static EFI_STATUS GraphicsDrawBmp(const UINT8 *bmp, UINTN bmpSize,
     signedHeight = (INT32)BmpU32(bmp + 22);
     planes = BmpU16(bmp + 26);
     bits = BmpU16(bmp + 28);
-    if (signedHeight == 0 || signedHeight == (-2147483647 - 1) ||
+    if (BmpU32(bmp + 14) < 40 || pixelOffset < 54 ||
+        signedHeight == 0 || signedHeight == (-2147483647 - 1) ||
         width == 0 || width > 512 || planes != 1 || bits != 24 ||
         BmpU32(bmp + 30) != 0 || pixelOffset >= bmpSize)
         return EFI_UNSUPPORTED;
