@@ -751,7 +751,7 @@ static VOID ApplyMenuConfig(VOID) {
     if (MenuConfig.Name[0] != 0) MenuCopyText(MenuBrandName,64,MenuConfig.Name);
     if (MenuConfig.Subtitle[0] != 0) MenuCopyText(MenuBrandSubtitle,96,MenuConfig.Subtitle);
     for (i = 0; i < EntryCount; ++i) {
-        BOOLEAN hidden = FALSE;
+        BOOLEAN hidden = FALSE, matched = FALSE;
         for (j = 0; j < MenuConfig.HideCount; ++j)
             if (MenuEntryMatches(&Entries[i],MenuConfig.Hide[j])) hidden = TRUE;
         if (hidden) continue;
@@ -761,11 +761,17 @@ static VOID ApplyMenuConfig(VOID) {
         for (j = 0; j < MenuConfig.RuleCount; ++j) {
             MENU_RULE *rule = &MenuConfig.Rules[j];
             if (!MenuEntryMatches(&Entries[out],rule->Match)) continue;
+            matched = TRUE;
             if (rule->Name[0] != 0) MenuCopyText(Entries[out].Label,64,rule->Name);
             if (rule->Subtitle[0] != 0) MenuCopyText(Entries[out].Subtitle,96,rule->Subtitle);
             if (rule->HasOrder) Entries[out].Order = rule->Order;
             break;
         }
+        /* The scanner remains intentionally allowlisted. This flag controls
+         * whether discovered allowlisted entries without an explicit rule are
+         * also shown; hide[] always wins.
+         */
+        if (!matched && !MenuConfig.ShowAllEntries) continue;
         ++out;
     }
     EntryCount = out;
