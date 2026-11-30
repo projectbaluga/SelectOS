@@ -560,30 +560,70 @@ static BOOLEAN JsonString(JSON_CURSOR *j, CHAR16 *out, UINTN cap) {
 }
 static BOOLEAN JsonSkipValue(JSON_CURSOR *j, UINTN depth) {
     UINTN count = 0;
+    const CHAR8 *start;
     JsonWhitespace(j);
     if (depth > 12 || j->p >= j->end) return FALSE;
     if (*j->p == '"') return JsonString(j, NULL, 0);
-    if (*j->p == '{' || *j->p == '[') {
-        CHAR8 close = (*j->p++ == '{') ? '}' : ']';
+    if (*j->p == '{') {
+        ++j->p;
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == '}') { ++j->p; return TRUE; }
         for (;;) {
+            if (++count > 256 || !JsonString(j, NULL, 0)) return FALSE;
             JsonWhitespace(j);
-            if (j->p >= j->end) return FALSE;
-            if (*j->p == close) { ++j->p; return TRUE; }
-            if (count++ > 256) return FALSE;
-            if (close == '}' && !JsonString(j, NULL, 0)) return FALSE;
-            JsonWhitespace(j);
-            if (close == '}' && (j->p >= j->end || *j->p++ != ':')) return FALSE;
+            if (j->p >= j->end || *j->p++ != ':') return FALSE;
             if (!JsonSkipValue(j, depth + 1)) return FALSE;
             JsonWhitespace(j);
-            if (j->p < j->end && *j->p == ',') { ++j->p; continue; }
-            if (j->p < j->end && *j->p == close) { ++j->p; return TRUE; }
+            if (j->p < j->end && *j->p == ',') {
+                ++j->p; JsonWhitespace(j);
+                if (j->p >= j->end || *j->p == '}') return FALSE;
+                continue;
+            }
+            if (j->p < j->end && *j->p == '}') { ++j->p; return TRUE; }
             return FALSE;
         }
     }
-    while (j->p < j->end && *j->p != ',' && *j->p != '}' &&
-           *j->p != ']' && *j->p != ' ' && *j->p != '\r' &&
-           *j->p != '\n' && *j->p != '\t') ++j->p;
-    return TRUE;
+    if (*j->p == '[') {
+        ++j->p;
+        JsonWhitespace(j);
+        if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
+        for (;;) {
+            if (++count > 256 || !JsonSkipValue(j, depth + 1)) return FALSE;
+            JsonWhitespace(j);
+            if (j->p < j->end && *j->p == ',') {
+                ++j->p; JsonWhitespace(j);
+                if (j->p >= j->end || *j->p == ']') return FALSE;
+                continue;
+            }
+            if (j->p < j->end && *j->p == ']') { ++j->p; return TRUE; }
+            return FALSE;
+        }
+    }
+    if (j->end - j->p >= 4 && j->p[0]=='t' && j->p[1]=='r' &&
+        j->p[2]=='u' && j->p[3]=='e') { j->p += 4; return TRUE; }
+    if (j->end - j->p >= 5 && j->p[0]=='f' && j->p[1]=='a' &&
+        j->p[2]=='l' && j->p[3]=='s' && j->p[4]=='e') { j->p += 5; return TRUE; }
+    if (j->end - j->p >= 4 && j->p[0]=='n' && j->p[1]=='u' &&
+        j->p[2]=='l' && j->p[3]=='l') { j->p += 4; return TRUE; }
+    start = j->p;
+    if (j->p < j->end && *j->p == '-') ++j->p;
+    if (j->p >= j->end) return FALSE;
+    if (*j->p == '0') ++j->p;
+    else if (*j->p >= '1' && *j->p <= '9') {
+        do { ++j->p; } while (j->p < j->end && *j->p >= '0' && *j->p <= '9');
+    } else return FALSE;
+    if (j->p < j->end && *j->p == '.') {
+        ++j->p;
+        if (j->p >= j->end || *j->p < '0' || *j->p > '9') return FALSE;
+        while (j->p < j->end && *j->p >= '0' && *j->p <= '9') ++j->p;
+    }
+    if (j->p < j->end && (*j->p == 'e' || *j->p == 'E')) {
+        ++j->p;
+        if (j->p < j->end && (*j->p == '+' || *j->p == '-')) ++j->p;
+        if (j->p >= j->end || *j->p < '0' || *j->p > '9') return FALSE;
+        while (j->p < j->end && *j->p >= '0' && *j->p <= '9') ++j->p;
+    }
+    return j->p > start;
 }
 static BOOLEAN JsonBoolean(JSON_CURSOR *j, BOOLEAN *value) {
     JsonWhitespace(j);
