@@ -67,6 +67,12 @@ typedef struct {
     CHAR16 *Url;
 } SELECTOS_HTTP_REQUEST_DATA;
 
+/* EFI_HTTP_STATUS_CODE is an enum, not the raw numeric HTTP status.
+ * The UEFI-defined 200..206 success values occupy enum values 3..9.
+ */
+#define SELECTOS_HTTP_STATUS_200_OK 3U
+#define SELECTOS_HTTP_STATUS_206_PARTIAL_CONTENT 9U
+
 typedef struct {
     UINT32 StatusCode;
 } SELECTOS_HTTP_RESPONSE_DATA;
