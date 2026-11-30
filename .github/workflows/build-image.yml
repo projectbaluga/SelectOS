@@ -89,10 +89,11 @@ jobs:
 
       - name: Delete finished workflow runs
         if: always()
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh api "repos/${{ github.repository }}/actions/runs?status=completed&per_page=100" \\
-            --jq '.workflow_runs[].id' | while read -r id; do
-              gh api -X DELETE "repos/${{ github.repository }}/actions/runs/$id" || true
+          gh run list --repo "${{ github.repository }}" --status completed --limit 100 \
+            --json databaseId --jq '.[].databaseId' | while read -r id; do
+              gh run delete "$id" --repo "${{ github.repository }}" || true
             done
