@@ -41,7 +41,7 @@ if grep -Eq '(^|[^[:alnum:]_])FileDevicePath[[:space:]]*\(' "$SRC"; then
   echo "UEFI loader must not depend on the distro GNU-EFI FileDevicePath helper." >&2
   exit 1
 fi
-if grep -Eiq 'SetVariable|EFI_FILE_MODE_WRITE|->[[:space:]]*Write[[:space:]]*[(]' "$AUDIT_SRC";
+if grep -Eiq 'SetVariable|EFI_FILE_MODE_WRITE|->[[:space:]]*Write[[:space:]]*[(]' "$AUDIT_SRC"; then
   echo "Native audit must not write firmware variables or disk files." >&2
   exit 1
 fi
