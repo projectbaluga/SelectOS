@@ -2,6 +2,10 @@
 
 Lightweight UEFI multi-boot selector transitioning from the bundled legacy Gate/Gbox runtime toward a native SelectOS runtime.
 
+![SelectOS UEFI boot menu preview](docs/images/preview.svg)
+
+![SelectOS feature overview](docs/images/features.svg)
+
 ## How it works
 
 Think of SelectOS as a receptionist in a lobby: it welcomes you, checks which destinations are available, asks where you want to go, records a brief visit report, and then directs you to that destination.
@@ -20,9 +24,6 @@ Think of SelectOS as a receptionist in a lobby: it welcomes you, checks which de
 - **No repeated reports:** It attempts only one audit report per SelectOS manager run, not a recurring heartbeat or continuous stream of reports.
 
 **In one sentence:** SelectOS is a simple UEFI receptionist that shows the operating systems it can find, makes one best-effort local audit report, and then starts the one you choose.
-
-![How SelectOS works](docs/images/how-it-works.png)
-<!-- Illustration placeholder: generate this image separately. -->
 
 ```mermaid
 flowchart TD
