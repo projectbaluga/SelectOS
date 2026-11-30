@@ -898,9 +898,11 @@ static VOID GraphicsHighlight(UINTN index) {
 }
 static VOID RenderMenu(UINTN selected) {
     UINTN i;
-    BOOLEAN graphics = GraphicsPrepare();
-    if (ST->ConOut != NULL) {
+    BOOLEAN graphics;
+    if (ST->ConOut != NULL)
         uefi_call_wrapper(ST->ConOut->ClearScreen,1,ST->ConOut);
+    graphics = GraphicsPrepare();
+    if (ST->ConOut != NULL) {
         if (graphics)
             uefi_call_wrapper(ST->ConOut->SetCursorPosition,3,ST->ConOut,2,8);
         else
