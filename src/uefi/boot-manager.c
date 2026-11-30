@@ -1099,6 +1099,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
     }
 #endif
     InitializeLib(ImageHandle, SystemTable);
+    LoadMenuConfig(ImageHandle);
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
     {
         CHAR16 Marker[] = L"SELECTOS_MANAGER_INITIALIZED\r\n";
@@ -1126,6 +1127,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
         { CHAR16 Marker[] = L"SELECTOS_SCAN_CALL_BEGIN\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker); }
 #endif
         ScanFilesystems(ImageHandle);
+        ApplyMenuConfig();
 #ifdef SELECTOS_QEMU_TEST_DIAGNOSTICS
         { CHAR16 Marker[] = L"SELECTOS_SCAN_CALL_END\r\n"; uefi_call_wrapper(ST->ConOut->OutputString, 2, ST->ConOut, Marker); }
 #endif
@@ -1147,12 +1149,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE ImageHandle, EFI_SYSTEM_TABLE *SystemTable
             PauseForKey();
             return EFI_NOT_FOUND;
         }
-        LocalPrint(L"\r\nAvailable operating-system loaders:\r\n");
-        for (i = 0; i < EntryCount; ++i)
-            LocalPrint(L"  %u) %s — %s\r\n", (UINTN)(i + 1), Entries[i].Label, Entries[i].Path);
-        LocalPrint(L"\r\nFirmware Secure Boot policy remains in force.\r\n");
-        LocalPrint(L"SelectOS does not bypass image signature checks.\r\n");
-        Selection = ReadSelection();
+        Selection = ReadSelection(DefaultSelection);
         if (Selection == 0) return EFI_SUCCESS;
         if (Selection > EntryCount) {
             LocalPrint(L"\r\nInvalid selection. Press any key to retry.\r\n");
