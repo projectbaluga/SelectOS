@@ -992,32 +992,6 @@ static UINTN ReadSelection(UINTN initial) {
         }
     }
 }
-
-    EFI_INPUT_KEY Key;
-    UINTN Value = 0;
-    BOOLEAN HasDigits = FALSE;
-    LocalPrint(L"\r\nEnter entry number, or q to return to GRUB: ");
-    for (;;) {
-        EFI_STATUS Status;
-        do {
-            Status = uefi_call_wrapper(ST->ConIn->ReadKeyStroke, 2, ST->ConIn, &Key);
-            if (Status == EFI_NOT_READY) uefi_call_wrapper(BS->Stall, 1, 100000);
-        } while (Status == EFI_NOT_READY);
-        if (EFI_ERROR(Status)) continue;
-        if (Key.UnicodeChar == L'q' || Key.UnicodeChar == L'Q') return 0;
-        if (Key.UnicodeChar == L'\r') return HasDigits ? Value : 0;
-        if (Key.UnicodeChar >= L'0' && Key.UnicodeChar <= L'9') {
-            UINTN Digit = (UINTN)(Key.UnicodeChar - L'0');
-            if (Value > 999) continue;
-            Value = Value * 10 + Digit;
-            HasDigits = TRUE;
-            LocalPrint(L"%c", Key.UnicodeChar);
-        } else if (Key.UnicodeChar == L'\b' && HasDigits) {
-            Value /= 10;
-            LocalPrint(L"\b \b");
-        }
-    }
-}
 #ifndef MEDIA_DEVICE_PATH
 #define MEDIA_DEVICE_PATH 0x04
 #endif
