@@ -33,7 +33,6 @@ done
 if (( ${#missing[@]} )); then
   printf 'ERROR: Required file missing or empty: %s\n' "${missing[@]}" >&2
   echo "Provide the five boot binaries extracted from the compatible legacy image." >&2
-  echo "Ensure the required boot binaries are extracted from the compatible legacy image before building." >&2
   exit 1
 fi
 
@@ -83,9 +82,9 @@ cp "$ROOT/EFI/BOOT/grub.cfg" "$MNT/EFI/BOOT/"
 cp "$ROOT/boot/vmlinuz" "$ROOT/boot/select.img" "$MNT/boot/"
 cp "$ROOT/boot/grub/grub.cfg" "$MNT/boot/grub/"
 
-# Legacy runtime compatibility requires /gate.json and /gate.marker.
-# Keep these frozen on-disk names while the boot menu, image label, and JSON
-# brand use SelectOS.
+# Legacy runtime compatibility: /gate.json and /gate.marker are required by
+# the prebuilt initramfs. Keep these frozen on-disk names while the boot menu,
+# image label, and JSON brand use SelectOS.
 cp "$ROOT/config/select.json" "$MNT/gate.json"
 
 if compgen -G "$ROOT/icons/*" >/dev/null; then
