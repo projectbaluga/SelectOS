@@ -49,7 +49,7 @@ See [Native local one-time audit scope](docs/NATIVE-LOCAL-AUDIT-SCOPE.md) for th
 
 ## Native UEFI menu configuration
 
-The manager reads `\EFI\SelectOS\select.json` from the same ESP volume it was loaded from. It supports `brand.name`/`brand.subtitle`, `os[]` match/name/subtitle/order rules, `default`, `hide[]`, and `show_all_entries`. A missing or malformed file falls back to the built-in SelectOS header and loader labels. The manager does not write configuration or NVRAM. The logo is generated at build time from `assets/branding/svg/selectos-mark.svg`, embedded in the EFI application, and rendered through GOP only when the protocol and blit operations succeed.
+The manager reads `\EFI\SelectOS\select.json` from the same ESP volume it was loaded from. It supports `brand.name`/`brand.subtitle`, `os[]` match/name/subtitle/order rules, `default`, `hide[]`, and `show_all_entries` (false limits the menu to configured matches; true also shows other discovered allowlisted loaders). A missing or malformed file falls back to the built-in SelectOS header and loader labels. The manager does not write configuration or NVRAM. The logo is generated at build time from `assets/branding/svg/selectos-mark.svg`, embedded in the EFI application, and rendered through GOP only when the protocol and blit operations succeed.
 
 ## Boot components
 
