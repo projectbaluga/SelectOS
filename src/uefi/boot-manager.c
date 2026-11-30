@@ -972,7 +972,7 @@ static VOID RenderMenu(UINTN selected) {
                           EFI_TEXT_ATTR(EFI_LIGHTGRAY,SELECTOS_TEXT_BACKGROUND));
     LocalPrint(L"%s\r\n",MenuBrandSubtitle);
     LocalPrint(L"------------------------------------------------------------\r\n\r\n");
-    SelectOSMenuStartRow = graphics ? 11 : 4;
+    SelectOSMenuStartRow = graphics ? 12 : 4;
     for (i = 0; i < EntryCount; ++i) {
         if (i == selected) {
             GraphicsHighlight(i);
