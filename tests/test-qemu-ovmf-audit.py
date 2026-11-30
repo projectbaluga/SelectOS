@@ -129,7 +129,7 @@ def build_efi(work):
             "-L", str(library_dir), "-lefi", "-lgnuefi", "-o", str(shared),
         ])
         run([
-            "objcopy", "-j", ".text", "-j", ".sdata", "-j", ".data",
+            "objcopy", "-j", ".text", "-j", ".rodata", "-j", ".sdata", "-j", ".data",
             "-j", ".dynamic", "-j", ".dynsym", "-j", ".rel", "-j", ".rela",
             "-j", ".reloc", "-I", "elf64-x86-64", "-O", "efi-app-x86_64",
             str(shared), str(output),
