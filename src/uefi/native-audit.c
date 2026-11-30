@@ -127,10 +127,11 @@ typedef struct {
     SELECTOS_HTTP_RESPONSE_DATA ResponseData;
     SELECTOS_HTTP_CONFIG_DATA HttpConfig;
     SELECTOS_HTTP_IPV4_ACCESS_POINT AccessPoint;
-    SELECTOS_HTTP_HEADER Headers[3];
+    SELECTOS_HTTP_HEADER Headers[4];
     CHAR16 Url[96];
     CHAR8 HostHeader[24];
     CHAR8 TokenHeader[SELECTOS_AUDIT_TOKEN_MAX];
+    CHAR8 ContentLengthHeader[24];
     VOID *Body;
     UINTN BodyLength;
     VOID *ResponseBody;
@@ -1145,10 +1146,19 @@ static EFI_STATUS AuditHttpPost(const SELECTOS_AUDIT_CONFIG *config,
     context->Headers[1].FieldValue = "application/json";
     context->Headers[2].FieldName = "X-SelectOS-Audit-Token";
     context->Headers[2].FieldValue = context->TokenHeader;
+    context->ContentLengthHeader[0] = 0;
+    {
+        UINTN contentLengthUsed = 0;
+        AuditAppendNumber(context->ContentLengthHeader, &contentLengthUsed,
+                          sizeof(context->ContentLengthHeader),
+                          context->BodyLength);
+    }
+    context->Headers[3].FieldName = "Content-Length";
+    context->Headers[3].FieldValue = context->ContentLengthHeader;
     context->RequestData.Method = SelectHttpPost;
     context->RequestData.Url = context->Url;
     context->RequestMessage.Data.Request = &context->RequestData;
-    context->RequestMessage.HeaderCount = 3;
+    context->RequestMessage.HeaderCount = 4;
     context->RequestMessage.Headers = context->Headers;
     context->RequestMessage.BodyLength = context->BodyLength;
     context->RequestMessage.Body = context->Body;
