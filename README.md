@@ -12,7 +12,7 @@ Think of SelectOS as a receptionist in a lobby: it welcomes you, checks which de
 
 1. **Welcome:** When the computer powers on and starts the SelectOS UEFI manager, SelectOS greets you with its boot menu.
 2. **Check the available destinations:** It looks through UEFI-readable filesystems for a known, supported operating-system loader. This is a read-only check; it does not install or change an operating system.
-3. **Show the choices:** SelectOS displays the loaders it found as a numbered menu. You choose one by entering its number.
+3. **Show the choices:** SelectOS displays a branded UEFI menu. Use the Up/Down arrows and Enter to choose an operating system; digit-plus-Enter remains available as a fallback, and `q` or Esc returns to GRUB. The logo is drawn through GOP when available, without changing the firmware graphics mode; otherwise the menu uses branded text mode.
 4. **Send one brief audit report:** After a valid choice, SelectOS makes one attempt to send a read-only startup report to the locally deployed Control Center over the local network. The report describes the boot and selected loader. This is fail-open: if the Control Center is unavailable or the report cannot be sent, boot still continues. The HTTP wait is bounded by a 5-second timeout per request/response operation (with a bounded cancellation-cleanup grace period).
 5. **Hand over control:** SelectOS starts the loader you chose and hands control to that operating system.
 
@@ -47,14 +47,14 @@ The initial Native product scope is intentionally small: once per SelectOS start
 
 See [Native local one-time audit scope](docs/NATIVE-LOCAL-AUDIT-SCOPE.md) for the exact target and current implementation gaps.
 
-## Boot components
+## Native UEFI menu configuration\n\nThe manager reads `\\EFI\\SelectOS\\select.json` from the same ESP volume it was loaded from. It supports `brand.name`/`brand.subtitle`, `os[]` match/name/subtitle/order rules, `default`, `hide[]`, and `show_all_entries`. A missing or malformed file falls back to the built-in SelectOS header and loader labels. The manager does not write configuration or NVRAM. The logo is generated at build time from `assets/branding/svg/selectos-mark.svg`, embedded in the EFI application, and rendered through GOP only when the protocol and blit operations succeed.\n\n## Boot components
 
 | Component | Current state |
 |---|---|
 | UEFI / GRUB | Distribution-signed shim, GRUB and MokManager packages are staged independently for the Native image |
 | Kernel | Pinned Linux 6.18.65 source archive and tracked x86_64 configuration |
 | Native initramfs | Experimental BusyBox PID 1, deterministic archive and local recovery shell |
-| UEFI selector | Experimental GNU-EFI app with fixed loader allowlist and LoadImage/StartImage handoff |
+| UEFI selector | Experimental GNU-EFI app with `select.json` branding/rules, arrow-key and digit selection, embedded GOP logo, and LoadImage/StartImage handoff |
 | Authentication | Deferred; not a boot dependency |
 
 ## Legacy compatibility image
