@@ -213,7 +213,7 @@ func blitPNG(fb *framebuffer,dstX,dstY int,img image.Image){
 	for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=fb.height{continue};sy:=bounds.Min.Y+dy*sh/size
 		for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=fb.width{continue};sx:=bounds.Min.X+dx*sw/size;r,g,b,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=y*fb.stride+x*4
 			old:=binary.LittleEndian.Uint32(fb.pixels[o:o+4]);extract:=func(v uint32,ch fbChannel)uint32{if ch.length==0{return 0};return (v>>ch.offset)&255}
-			or,og,ob:=extract(old,fb.red),extract(old,fb.green),extract(old,fb.blue);aa:=a/257;blend:=func(src,dst uint32)uint32{return (src*aa+dst*(255-aa)+127)/255}
+			or,og,ob:=extract(old,fb.red),extract(old,fb.green),extract(old,fb.blue);aa:=a/257;blend:=func(src,dst uint32)uint32{v:=src+(dst*(255-aa)+127)/255;if v>255{v=255};return v}
 			p:=packPixel(fb,blend(r/257,or),blend(g/257,og),blend(b/257,ob),255);binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)
 		}
 	}
