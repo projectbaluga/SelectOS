@@ -1,8 +1,9 @@
 # SelectOS initramfs runtime
 
-Linux PID 1 runtime for an OS picker. Unknown JSON keys are ignored for
-backward compatibility. The ESP names `gate.json` and `gate.marker` remain
-unchanged.
+Linux PID 1 runtime for an OS picker. It uses an embedded PSF console font
+for framebuffer output and falls back to an interactive text picker when no
+usable framebuffer is available. Unknown JSON keys are ignored for backward
+compatibility. The ESP names `gate.json` and `gate.marker` remain unchanged.
 
 ## Checks
 ```sh
@@ -19,7 +20,8 @@ On Linux, run:
 sudo bash src/selectos-runtime/tools/build-source-image.sh
 gzip -9 -c dist/selectos-source.img > selectos-source.img.gz
 ```
-The builder creates a 512 MiB FAT32 ESP with BOOT/VMLINUZ, BOOT/GATE.IMG and
+The builder refreshes the embedded font from Ubuntu's Terminus PSF package,
+then creates a 512 MiB FAT32 ESP with BOOT/VMLINUZ, BOOT/GATE.IMG and
 EFI/BOOT/{BOOTX64.EFI,GRUBX64.EFI,MMX64.EFI}. APT verifies Ubuntu package
 signatures. Linux handoff uses kexec. EFI programs cannot be directly invoked
 after UEFI boot services exit; use a firmware entry via BootNext and reboot.
