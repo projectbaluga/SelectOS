@@ -19,6 +19,7 @@ mknod -m 600 "$W/root/dev/console" c 5 1
 mknod -m 666 "$W/root/dev/null" c 1 3
 install -m755 /bin/busybox "$W/root/bin/busybox"
 for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
+ln -s ../bin/busybox "$W/root/sbin/modprobe"
 install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
 if [[ -d "/lib/modules/$KV" ]]; then
