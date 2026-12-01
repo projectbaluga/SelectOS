@@ -12,7 +12,7 @@ var logoPNG []byte
 var logo image.Image
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications or operating systems were detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 func mount(s,d,t string){_=os.MkdirAll(d,0755);_=exec.Command("mount","-t",t,s,d).Run()}
 func partitions()[]string{ds,_:=os.ReadDir("/sys/class/block");var a []string;for _,d:=range ds{if _,e:=os.Stat(filepath.Join("/sys/class/block",d.Name(),"partition"));e==nil{a=append(a,"/dev/"+d.Name())}};sort.Strings(a);return a}
 func findESP()(string,error){for _,d:=range partitions(){p:="/run/esp-"+filepath.Base(d);_=os.MkdirAll(p,0755);if exec.Command("mount","-t","vfat","-o","ro",d,p).Run()==nil{if _,e:=os.Stat(filepath.Join(p,"gate.marker"));e==nil{return p,nil};_=exec.Command("umount",p).Run()}};return "",errors.New("ESP with gate.marker was not found")}
@@ -46,7 +46,7 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
   drawPSF(b,w,h,tx,y+9,v.Title,0x00ffffff,1)
   drawPSF(b,w,h,tx,y+32,v.Subtitle,0x00c0cbe0,1)
  }
- drawPSFCentered(b,w,h,footerY,"Use ↑ ↓ to choose · Enter to boot",0x008a9bb8,1)
+ drawPSFCentered(b,w,h,footerY,"Use Up/Down to choose - Enter to boot",0x008a9bb8,1)
  return true
 }
 func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
