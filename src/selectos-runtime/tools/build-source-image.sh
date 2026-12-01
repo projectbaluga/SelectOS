@@ -18,7 +18,7 @@ mkdir -p "$W/root"/{bin,sbin,dev,proc,sys,run,lib/modules}
 mknod -m 600 "$W/root/dev/console" c 5 1
 mknod -m 666 "$W/root/dev/null" c 1 3
 install -m755 /bin/busybox "$W/root/bin/busybox"
-for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
+for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls ip; do ln -s busybox "$W/root/bin/$a"; done
 ln -s ../bin/busybox "$W/root/sbin/modprobe"
 install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
@@ -28,7 +28,7 @@ if [[ -d "/lib/modules/$KV" ]]; then
   mkdir -p "$MODDST/kernel"
   # Copy only the subtrees the runtime needs:
   for d in \
-    kernel/drivers/ata kernel/drivers/block kernel/drivers/nvme \
+    kernel/drivers/ata kernel/drivers/block kernel/drivers/nvme kernel/drivers/net \
     kernel/drivers/scsi kernel/drivers/cdrom \
     kernel/drivers/usb kernel/drivers/hid \
     kernel/drivers/virtio kernel/drivers/video \

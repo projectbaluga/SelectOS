@@ -48,6 +48,8 @@ func main() {
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("GET /v1/auth/me", s.auth(s.me))
+	mux.HandleFunc("POST /v1/inventory", s.inventory)
+	mux.HandleFunc("GET /v1/admin/machines", s.auth(s.admin(s.listMachines)))
 	mux.HandleFunc("GET /v1/admin/users", s.auth(s.admin(s.listUsers)))
 	mux.HandleFunc("POST /v1/admin/users", s.auth(s.admin(s.createUser)))
 	mux.HandleFunc("PATCH /v1/admin/users/{id}/status", s.auth(s.admin(s.setUserStatus)))
@@ -76,6 +78,7 @@ func migrate(db *sql.DB) error {
 			created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
 		)`,
 		`CREATE UNIQUE INDEX IF NOT EXISTS users_username_lower_idx ON users (LOWER(username))`,
+		`CREATE TABLE IF NOT EXISTS machines (id BIGSERIAL PRIMARY KEY, machine_uuid TEXT UNIQUE, hostname TEXT, mac TEXT, payload JSONB, remote_ip TEXT, last_seen TIMESTAMPTZ DEFAULT CURRENT_TIMESTAMP)`,
 	}
 	for _, statement := range statements {
 		if _, err := db.Exec(statement); err != nil {
@@ -92,6 +95,50 @@ func (s *Server) bootstrapAdmin() error {
 	_, err = s.db.Exec("INSERT INTO users(username,password_hash,role) VALUES($1,$2,'admin') ON CONFLICT DO NOTHING", u, string(hash))
 	return err
 }
+
+func (s *Server) inventory(w http.ResponseWriter, r *http.Request) {
+	var payload map[string]any
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256*1024))
+	if err := decoder.Decode(&payload); err != nil { write(w, 400, response{"error":"invalid inventory payload"}); return }
+	if payload == nil { write(w, 400, response{"error":"inventory payload must be a JSON object"}); return }
+	machineUUID, _ := payload["machine_uuid"].(string)
+	if strings.TrimSpace(machineUUID) == "" { write(w, 400, response{"error":"machine_uuid is required"}); return }
+	hostname, _ := payload["hostname"].(string)
+	macs, _ := payload["macs"].([]any)
+	mac := ""
+	if len(macs) > 0 { mac, _ = macs[0].(string) }
+	raw, err := json.Marshal(payload)
+	if err != nil { write(w, 400, response{"error":"invalid inventory payload"}); return }
+	remoteIP := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(remoteIP); err == nil { remoteIP = host }
+	_, err = s.db.Exec("INSERT INTO machines(machine_uuid,hostname,mac,payload,remote_ip,last_seen) VALUES($1,$2,$3,$4::jsonb,$5,CURRENT_TIMESTAMP) ON CONFLICT(machine_uuid) DO UPDATE SET hostname=EXCLUDED.hostname,mac=EXCLUDED.mac,payload=EXCLUDED.payload,remote_ip=EXCLUDED.remote_ip,last_seen=CURRENT_TIMESTAMP",
+		machineUUID, hostname, mac, string(raw), remoteIP)
+	if err != nil { write(w, 500, response{"error":"inventory storage failed"}); return }
+	write(w, 200, response{"received":true})
+}
+
+func (s *Server) listMachines(w http.ResponseWriter, r *http.Request, c claims) {
+	rows, err := s.db.Query("SELECT id,machine_uuid,hostname,mac,payload,remote_ip,last_seen FROM machines ORDER BY last_seen DESC")
+	if err != nil { write(w, 500, response{"error":"database error"}); return }
+	defer rows.Close()
+	out := make([]response, 0)
+	for rows.Next() {
+		var id int64
+		var machineUUID, hostname, mac, remoteIP string
+		var payload []byte
+		var lastSeen time.Time
+		if err := rows.Scan(&id,&machineUUID,&hostname,&mac,&payload,&remoteIP,&lastSeen); err != nil {
+			write(w, 500, response{"error":"database error"}); return
+		}
+		var decoded any
+		if json.Unmarshal(payload, &decoded) != nil { decoded = nil }
+		out = append(out, response{"id":id,"machine_uuid":machineUUID,"hostname":hostname,"mac":mac,
+			"payload":decoded,"remote_ip":remoteIP,"last_seen":lastSeen})
+	}
+	if err := rows.Err(); err != nil { write(w, 500, response{"error":"database error"}); return }
+	write(w, 200, response{"machines":out})
+}
+
 func (s *Server) health(w http.ResponseWriter, r *http.Request) { ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second); defer cancel(); if err := s.db.PingContext(ctx); err != nil { write(w,503,response{"status":"degraded","service":"selectos-auth","error":"database unavailable"}); return }; write(w,200,response{"status":"ok","service":"selectos-auth","time":time.Now().UTC()}) }
 func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var in credentials

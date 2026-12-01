@@ -1,9 +1,17 @@
 //go:build linux
 package main
-import("bufio";"bytes";_ "embed";"image";"image/png";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
+import("bufio";"bytes";_ "embed";"image";"image/png";"net";"net/http";"io";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
 type Brand struct{Name string `json:"name"`;Subtitle string `json:"subtitle"`}
 type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle string `json:"subtitle"`;Order int `json:"order"`}
-type Config struct{Brand Brand `json:"brand"`;Default string `json:"default"`;Hide []string `json:"hide"`;ShowAll bool `json:"show_all_entries"`;OS []Rule `json:"os"`}
+type Config struct {
+ Brand Brand `json:"brand"`
+ Default string `json:"default"`
+ Hide []string `json:"hide"`
+ ShowAll bool `json:"show_all_entries"`
+ OS []Rule `json:"os"`
+ Network struct { IP string `json:"ip"`; Netmask string `json:"netmask"`; Gateway string `json:"gateway"`; Interface string `json:"interface"` } `json:"network"`
+ ControlCenter struct { URL string `json:"url"`; Enabled bool `json:"enabled"` } `json:"control_center"`
+}
 type Entry struct{Title,Subtitle,Kind,Device,Path,Firmware,Initrd string}
 //go:embed assets/SelectOS.psf
 var font []byte
@@ -12,7 +20,111 @@ var logoPNG []byte
 var logo image.Image
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);go sendAudit(cfg,items);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+
+// netUp configures the selected NIC with a static IPv4 address when requested.
+func netUp(cfg Config) error {
+	if strings.TrimSpace(cfg.Network.IP) == "" { return nil }
+	iface := strings.TrimSpace(cfg.Network.Interface)
+	if iface == "" || iface == "auto" {
+		entries, err := os.ReadDir("/sys/class/net")
+		if err != nil { return err }
+		for _, entry := range entries { if entry.Name() != "lo" { iface = entry.Name(); break } }
+	}
+	if iface == "" || iface == "lo" { return errors.New("no usable network interface found") }
+	if err := exec.Command("ip", "link", "set", iface, "up").Run(); err != nil { return err }
+	address := strings.TrimSpace(cfg.Network.IP)
+	prefix := 32
+	if mask := strings.TrimSpace(cfg.Network.Netmask); mask != "" {
+		ipMask := net.ParseIP(mask)
+		if ipMask == nil || ipMask.To4() == nil { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
+		var bits int
+		prefix, bits = net.IPMask(ipMask.To4()).Size()
+		if bits != 32 { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
+	}
+	address += "/" + strconv.Itoa(prefix)
+	if err := exec.Command("ip", "addr", "add", address, "dev", iface).Run(); err != nil { return err }
+	if gateway := strings.TrimSpace(cfg.Network.Gateway); gateway != "" {
+		if err := exec.Command("ip", "route", "add", "default", "via", gateway).Run(); err != nil { return err }
+	}
+	return nil
+}
+
+func readText(path string) string {
+	b, err := os.ReadFile(path)
+	if err != nil { return "" }
+	return strings.TrimSpace(string(b))
+}
+
+func sendAudit(cfg Config, items []Entry) {
+	if !cfg.ControlCenter.Enabled || strings.TrimSpace(cfg.ControlCenter.URL) == "" { return }
+	macs := make([]string, 0)
+	ifaces, _ := os.ReadDir("/sys/class/net")
+	for _, iface := range ifaces {
+		if iface.Name() == "lo" { continue }
+		if mac := strings.ToLower(readText(filepath.Join("/sys/class/net", iface.Name(), "address"))); mac != "" { macs = append(macs, mac) }
+	}
+	machineUUID := readText("/sys/class/dmi/id/product_uuid")
+	if machineUUID == "" { machineUUID = readText("/sys/class/dmi/id/product_serial") }
+	if machineUUID == "" && len(macs) > 0 { machineUUID = macs[0] }
+	cpuModel, cores := "", 0
+	if f, err := os.Open("/proc/cpuinfo"); err == nil {
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if strings.HasPrefix(line, "model name") && cpuModel == "" {
+				if _, value, ok := strings.Cut(line, ":"); ok { cpuModel = strings.TrimSpace(value) }
+			}
+			if strings.HasPrefix(line, "processor") { cores++ }
+		}
+		_ = f.Close()
+	}
+	memoryKB := int64(0)
+	if f, err := os.Open("/proc/meminfo"); err == nil {
+		scanner := bufio.NewScanner(f)
+		for scanner.Scan() {
+			if strings.HasPrefix(scanner.Text(), "MemTotal:") {
+				fields := strings.Fields(scanner.Text())
+				if len(fields) >= 2 { memoryKB, _ = strconv.ParseInt(fields[1], 10, 64) }
+				break
+			}
+		}
+		_ = f.Close()
+	}
+	type diskInfo struct { Name string `json:"name"`; SizeBytes uint64 `json:"size_bytes"` }
+	disks := make([]diskInfo, 0)
+	blockDevices, _ := os.ReadDir("/sys/class/block")
+	for _, device := range blockDevices {
+		raw := readText(filepath.Join("/sys/class/block", device.Name(), "size"))
+		sectors, err := strconv.ParseUint(raw, 10, 64)
+		if err == nil { disks = append(disks, diskInfo{Name: device.Name(), SizeBytes: sectors * 512}) }
+	}
+	osEntries := make([]string, 0, len(items))
+	for _, item := range items { if strings.TrimSpace(item.Title) != "" { osEntries = append(osEntries, item.Title) } }
+	bootedAt := time.Now().UTC()
+	if uptimeFields := strings.Fields(readText("/proc/uptime")); len(uptimeFields) > 0 {
+		if uptimeSeconds, err := strconv.ParseFloat(uptimeFields[0], 64); err == nil && uptimeSeconds >= 0 {
+			bootedAt = bootedAt.Add(-time.Duration(uptimeSeconds * float64(time.Second)))
+		}
+	}
+	payload := map[string]any{
+		"machine_uuid": machineUUID,
+		"hostname": readText("/proc/sys/kernel/hostname"),
+		"cpu": map[string]any{"model_name": cpuModel, "core_count": cores},
+		"memory_kb": memoryKB, "disks": disks, "macs": macs,
+		"os_entries": osEntries, "booted_at": bootedAt.Format(time.RFC3339Nano),
+	}
+	if machineUUID == "" { return }
+	body, err := json.Marshal(payload)
+	if err != nil { return }
+	url := strings.TrimRight(strings.TrimSpace(cfg.ControlCenter.URL), "/") + "/v1/inventory"
+	client := &http.Client{Timeout: 5 * time.Second}
+	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
+	if err != nil { return }
+	_, _ = io.Copy(io.Discard, resp.Body)
+	_ = resp.Body.Close()
+}
+
 func mount(s,d,t string){_=os.MkdirAll(d,0755);_=exec.Command("mount","-t",t,s,d).Run()}
 func partitions()[]string{ds,_:=os.ReadDir("/sys/class/block");var a []string;for _,d:=range ds{if _,e:=os.Stat(filepath.Join("/sys/class/block",d.Name(),"partition"));e==nil{a=append(a,"/dev/"+d.Name())}};sort.Strings(a);return a}
 func findESP()(string,error){for _,d:=range partitions(){p:="/run/esp-"+filepath.Base(d);_=os.MkdirAll(p,0755);if exec.Command("mount","-t","vfat","-o","ro",d,p).Run()==nil{if _,e:=os.Stat(filepath.Join(p,"gate.marker"));e==nil{return p,nil};_=exec.Command("umount",p).Run()}};return "",errors.New("ESP with gate.marker was not found")}
