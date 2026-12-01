@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+ROOT="$(cd "$(dirname "$0")/../../../" && pwd)"
+SRC="$ROOT/src/selectos-runtime"
+W="$(mktemp -d)"; M=""; L=""
+cleanup(){ set +e; [[ -n "$M" ]] && umount "$M"; [[ -n "$L" ]] && losetup -d "$L"; rm -rf "$W"; }
+trap cleanup EXIT
+(( EUID == 0 )) || { echo "Run with sudo." >&2; exit 1; }
+apt-get update
+DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools parted util-linux busybox-static shim-signed grub-efi-amd64-signed linux-image-generic kexec-tools
+cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$SRC/init" .
+K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
+S="$(find /usr/lib -type f -name 'shimx64.efi.signed' | head -1)"
+G="$(find /usr/lib -type f -name 'grubx64.efi.signed' | head -1)"
+MM="$(find /usr/lib -type f \( -name 'mmx64.efi' -o -name 'mmx64.efi.signed' \) | head -1)"
+[[ -s "$K" && -s "$S" && -s "$G" && -s "$MM" ]] || { echo "Signed Ubuntu boot payloads missing." >&2; exit 1; }
+mkdir -p "$W/root"/{bin,sbin,dev,proc,sys,run,lib/modules}
+install -m755 /bin/busybox "$W/root/bin/busybox"
+for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
+install -m755 "$SRC/init" "$W/root/init"
+KV="$(basename "$K" | sed 's/^vmlinuz-//')"
+if [[ -d "/lib/modules/$KV" ]]; then cp -a "/lib/modules/$KV" "$W/root/lib/modules/"; depmod -b "$W/root" "$KV" || true; fi
+install -m755 "$(command -v kexec)" "$W/root/sbin/kexec"
+ldd "$(command -v kexec)" | awk '/=> \//{print $3} /^\//{print $1}' | while read -r x; do [[ -f "$x" ]] || continue; mkdir -p "$W/root$(dirname "$x")"; cp -L "$x" "$W/root$x"; done
+(cd "$W/root" && find . -print0 | cpio --null -o --format=newc --owner=0:0 | zstd -19 -T0 > "$W/GATE.IMG")
+mkdir -p "$ROOT/dist"; IMG="$ROOT/dist/selectos-source.img"
+dd if=/dev/zero of="$IMG" bs=1M count=512 status=none
+parted -s "$IMG" mklabel msdos; parted -s "$IMG" mkpart primary fat32 1MiB 100%; parted -s "$IMG" set 1 boot on; parted -s "$IMG" set 1 esp on || true
+L="$(losetup --find --show --partscan "$IMG")"; P="$(printf '%sp1' "$L")"
+for i in {1..10}; do [[ -b "$P" ]] && break; sleep 1; done
+[[ -b "$P" ]] || { echo "Partition node unavailable." >&2; exit 1; }
+mkfs.vfat -F32 -n SELECTOS "$P"; M="$(mktemp -d)"; mount "$P" "$M"
+mkdir -p "$M/BOOT" "$M/EFI/BOOT"
+install -m644 "$K" "$M/BOOT/VMLINUZ"; install -m644 "$W/GATE.IMG" "$M/BOOT/GATE.IMG"
+install -m644 "$S" "$M/EFI/BOOT/BOOTX64.EFI"; install -m644 "$G" "$M/EFI/BOOT/GRUBX64.EFI"; install -m644 "$MM" "$M/EFI/BOOT/MMX64.EFI"
+sync; echo "Created $IMG"
