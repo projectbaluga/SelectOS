@@ -28,7 +28,7 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
  drawPSF(b,w,h,24,h-30,"Press Enter to start",0x00ffffff,1);return true
 }
 func rect(b []byte,w,h,x,y,rw,rh int,c uint32){for yy:=y;yy<y+rh&&yy<h;yy++{for xx:=x;xx<x+rw&&xx<w;xx++{o:=(yy*w+xx)*4;b[o]=byte(c);b[o+1]=byte(c>>8);b[o+2]=byte(c>>16);b[o+3]=0}}}
-func drawPSF(b []byte,w,h,x,y,s string,c uint32,scale int){
+func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
  if len(font)<32{return};charsize:=0;height:=0;width:=8;offset:=32;glyphs:=256
  if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
  if width<1||height<1||charsize<1{return}
