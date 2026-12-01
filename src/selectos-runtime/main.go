@@ -21,6 +21,8 @@ var logoPNG []byte
 var logo image.Image
 
 var ccStatus atomic.Int32
+var ccDetail atomic.Value
+var stdin = bufio.NewReader(os.Stdin)
 var currentSel atomic.Int32
 var renderMu sync.Mutex
 var countdownLabel string
@@ -28,7 +30,7 @@ var settingsEditing bool
 
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);countdownCancelled:=false;for{currentSel.Store(int32(sel));k:="";if cfg.BootTimeout>0&&!countdownCancelled&&items[sel].Kind!="none"{for remaining:=cfg.BootTimeout;remaining>0;remaining--{countdownLabel=fmt.Sprintf("Booting %s in %ds...",items[sel].Title,remaining);render(cfg,items,sel);pressed,ready,er:=keyTimeout(time.Second);if er!=nil{return er};if ready{countdownLabel="";countdownCancelled=true;k=pressed;break};if remaining==1{countdownLabel="";if er:=boot(items[sel]);er!=nil{return er};break}}}else{countdownLabel="";render(cfg,items,sel);var er error;k,er=key();if er!=nil{return er}};if k==""{continue};switch k{case "settings":changed,er:=settingsCenter(&cfg,esp,items);if er!=nil{fmt.Println("Settings:",er)};if changed{countdownCancelled=false;items=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};if sel>=len(items){sel=len(items)-1};_=netUp(cfg);go sendAudit(cfg,items)};case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);countdownCancelled:=false;for{currentSel.Store(int32(sel));k:="";if cfg.BootTimeout>0&&!countdownCancelled&&items[sel].Kind!="none"{for remaining:=cfg.BootTimeout;remaining>0;remaining--{countdownLabel=fmt.Sprintf("Booting %s in %ds...",items[sel].Title,remaining);render(cfg,items,sel);pressed,ready,er:=keyTimeout(time.Second);if er!=nil{return er};if ready{countdownLabel="";countdownCancelled=true;k=pressed;break};if remaining==1{countdownLabel="";if er:=boot(items[sel]);er!=nil{return er};break}}}else{countdownLabel="";render(cfg,items,sel);var er error;k,er=key();if er!=nil{return er}};if k==""{continue};switch k{case "settings":changed,er:=settingsCenter(&cfg,esp,items);if er!=nil{fmt.Println("Settings:",er)};if changed{countdownCancelled=false;if fresh,loadErr:=loadConfig(esp);loadErr==nil{cfg=fresh}else{ccDetail.Store("reload gate.json: "+loadErr.Error());ccStatus.Store(3)};items=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};if sel>=len(items){sel=len(items)-1};netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};go sendAudit(cfg,items)};case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 
 // netUp configures the selected NIC with DHCP by default, or a static IPv4 address when requested.
 func netUp(cfg Config) error {
@@ -41,12 +43,12 @@ func netUp(cfg Config) error {
 		}
 	}
 	if iface == "" || iface == "lo" { return errors.New("no usable network interface found") }
-	if err := exec.Command("ip", "link", "set", iface, "up").Run(); err != nil { return err }
+	if err := exec.Command("ip", "link", "set", iface, "up").Run(); err != nil { return fmt.Errorf("ip link set %s up: %w", iface, err) }
 
 	if strings.TrimSpace(cfg.Network.IP) == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, "udhcpc", "-i", iface, "-s", "/bin/udhcpc.script", "-n", "-q", "-T", "3", "-t", "3").Run()
+		if err := exec.CommandContext(ctx, "udhcpc", "-i", iface, "-s", "/bin/udhcpc.script", "-n", "-q", "-T", "3", "-t", "3").Run(); err != nil { return fmt.Errorf("udhcpc on %s: %w", iface, err) }; return nil
 	}
 
 	address := strings.TrimSpace(cfg.Network.IP)
@@ -59,9 +61,9 @@ func netUp(cfg Config) error {
 		if bits != 32 { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
 	}
 	address += "/" + strconv.Itoa(prefix)
-	if err := exec.Command("ip", "addr", "add", address, "dev", iface).Run(); err != nil { return err }
+	if err := exec.Command("ip", "addr", "add", address, "dev", iface).Run(); err != nil { return fmt.Errorf("ip addr add %s dev %s: %w", address, iface, err) }
 	if gateway := strings.TrimSpace(cfg.Network.Gateway); gateway != "" {
-		if err := exec.Command("ip", "route", "add", "default", "via", gateway).Run(); err != nil { return err }
+		if err := exec.Command("ip", "route", "add", "default", "via", gateway).Run(); err != nil { return fmt.Errorf("ip route add default via %s: %w", gateway, err) }
 	}
 	return nil
 }
@@ -74,9 +76,11 @@ func readText(path string) string {
 
 func sendAudit(cfg Config, items []Entry) {
 	if !cfg.ControlCenter.Enabled || strings.TrimSpace(cfg.ControlCenter.URL) == "" {
+		ccDetail.Store("")
 		ccStatus.Store(0)
 		return
 	}
+	ccDetail.Store("")
 	ccStatus.Store(1)
 	finalStatus := int32(3)
 	defer func() {
@@ -139,16 +143,21 @@ func sendAudit(cfg Config, items []Entry) {
 		"memory_kb": memoryKB, "disks": disks, "macs": macs,
 		"os_entries": osEntries, "booted_at": bootedAt.Format(time.RFC3339Nano),
 	}
-	if machineUUID == "" { return }
+	if machineUUID == "" { ccDetail.Store("no machine UUID"); return }
 	body, err := json.Marshal(payload)
-	if err != nil { return }
+	if err != nil { ccDetail.Store("marshal inventory: "+err.Error()); return }
 	url := strings.TrimRight(strings.TrimSpace(cfg.ControlCenter.URL), "/") + "/v1/inventory"
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
-	if err != nil { return }
-	finalStatus = 2
+	if err != nil { ccDetail.Store("POST: "+err.Error()); return }
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		ccDetail.Store("server returned "+resp.Status)
+		return
+	}
+	ccDetail.Store("")
+	finalStatus = 2
 }
 
 func mount(s,d,t string){_=os.MkdirAll(d,0755);_=exec.Command("mount","-t",t,s,d).Run()}
@@ -188,7 +197,7 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
  if line,color:=connectionStatus();line!=""{drawPSFCentered(b,w,h,footerY+14,line,color,1)}
  return true
 }
-func connectionStatus()(string,uint32){switch ccStatus.Load(){case 1:return "Central Center: Connecting...",0x008a9bb8;case 2:return "Central Center: Connected",0x0033cc66;case 3:return "Central Center: Offline",0x00cc5555;default:return "",0}}
+func connectionStatus()(string,uint32){switch ccStatus.Load(){case 1:return "Central Center: Connecting...",0x008a9bb8;case 2:return "Central Center: Connected",0x0033cc66;case 3:line:="Central Center: Offline";if detail,ok:=ccDetail.Load().(string);ok&&detail!=""{line+=" — "+detail};if len(line)>80{line=line[:77]+"..."};return line,0x00cc5555;default:return "",0}}
 
 func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
  if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return}
@@ -220,7 +229,50 @@ func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
  for _,r:=range s{n:=int(r);if n<0||n>=glyphs{n=int('?')};start:=offset+n*charsize;if start+charsize>len(font){x+=(width+1)*scale;continue}
  for yy:=0;yy<height;yy++{row:=font[start+yy*((width+7)/8)];for xx:=0;xx<width;xx++{if row&(1<<uint(xx%8))!=0{rect(b,w,h,x+xx*scale,y+yy*scale,scale,scale,c)}}};x+=(width+1)*scale}
 }
-func key()(string,error){fd:=uintptr(os.Stdin.Fd());var old syscall.Termios;_,_,e:=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&old)));if e!=0{return "",e};raw:=old;raw.Lflag &^=syscall.ICANON|syscall.ECHO;raw.Cc[syscall.VMIN]=1;_,_,e=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&raw)));if e!=0{return "",e};defer syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&old)));r:=bufio.NewReader(os.Stdin);b,err:=r.ReadByte();if err!=nil{return "",err};if b==13||b==10{return "enter",nil};if b==8||b==127{return "backspace",nil};if !settingsEditing&&(b=='s'||b=='S'){return "settings",nil};if b==27{x,_:=r.ReadByte();if x=='['{y,_:=r.ReadByte();switch y{case 'A':return "up",nil;case 'B':return "down",nil;case 'C':return "right",nil;case 'D':return "left",nil;case '1':z,_:=r.ReadByte();if z=='2'{_,_=r.ReadByte();return "settings",nil}}};return "esc",nil};if b=='s'||b=='S'{return "settings",nil};if b>=32&&b<=126{return string(rune(b)),nil};return "",nil}
+func key() (string, error) {
+	fd := uintptr(os.Stdin.Fd())
+	var old syscall.Termios
+	_, _, e := syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&old)))
+	if e != 0 { return "", e }
+	raw := old
+	raw.Lflag &^= syscall.ICANON | syscall.ECHO
+	raw.Cc[syscall.VMIN] = 1
+	_, _, e = syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(&raw)))
+	if e != 0 { return "", e }
+	defer syscall.Syscall(syscall.SYS_IOCTL, fd, uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(&old)))
+	b, err := stdin.ReadByte()
+	if err != nil { return "", err }
+	if b == 13 || b == 10 { return "enter", nil }
+	if b == 8 || b == 127 { return "backspace", nil }
+	if !settingsEditing && (b == 's' || b == 'S') { return "settings", nil }
+	if b == 27 {
+		x, err := stdin.ReadByte()
+		if err != nil { return "esc", nil }
+		switch x {
+		case '[':
+			y, err := stdin.ReadByte()
+			if err != nil { return "", nil }
+			switch y {
+			case 'A': return "up", nil
+			case 'B': return "down", nil
+			case 'C': return "right", nil
+			case 'D': return "left", nil
+			case '[':
+				z, err := stdin.ReadByte()
+				if err == nil && z == 'B' { return "settings", nil }
+			case '1':
+				z, err := stdin.ReadByte()
+				if err == nil && z == '2' { end, endErr := stdin.ReadByte(); if endErr == nil && end == '~' { return "settings", nil } }
+			}
+		case 'O':
+			y, err := stdin.ReadByte()
+			if err == nil && y == 'Q' { return "settings", nil }
+		}
+		return "", nil
+	}
+	if b >= 32 && b <= 126 { return string(rune(b)), nil }
+	return "", nil
+}
 func boot(v Entry)error{if v.Kind=="none"{return nil};if v.Kind=="firmware"{n,e:=strconv.ParseUint(v.Firmware,16,16);if e!=nil{return e};p:="/sys/firmware/efi/efivars/BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c";b:=make([]byte,6);binary.LittleEndian.PutUint32(b,7);binary.LittleEndian.PutUint16(b[4:],uint16(n));if e=os.WriteFile(p,b,0600);e!=nil{return e};return exec.Command("reboot").Run()};if v.Kind=="efi"||v.Kind=="windows"{return fmt.Errorf("Select the matching UEFI firmware entry for %s",v.Title)};if v.Kind=="kernel"{args:=[]string{"-l",v.Path,"--reuse-cmdline"};if v.Initrd!=""{args=append(args,"--initrd="+v.Initrd)};if e:=exec.Command("kexec",args...).Run();e!=nil{return e};return exec.Command("kexec","-e").Run()};return errors.New("Unsupported boot target")}
 func emergency(e error){fmt.Fprintln(os.Stderr,"SelectOS stopped:",e);fmt.Fprintln(os.Stderr,"Emergency shell.");_=exec.Command("/bin/sh").Run();for{time.Sleep(time.Hour)}}
 
@@ -233,13 +285,16 @@ func saveConfig(cfg Config, esp string) error {
 	}
 	if device == "" { return errors.New("could not identify mounted ESP partition") }
 	if err := exec.Command("mount", "-o", "remount,rw", esp).Run(); err != nil { return fmt.Errorf("remount ESP read-write: %w", err) }
-	defer func() { _ = exec.Command("mount", "-o", "remount,ro", esp).Run() }()
+	remountedRW := true
+	remountRO := func() error { err := exec.Command("mount", "-o", "remount,ro", esp).Run(); if err == nil { remountedRW = false }; return err }
+	defer func() { if remountedRW { _ = remountRO() } }()
 	data, err := json.MarshalIndent(cfg, "", "  ")
 	if err != nil { return err }
 	tmp := filepath.Join(esp, "gate.json.tmp")
 	if err = os.WriteFile(tmp, append(data, '\n'), 0644); err != nil { return fmt.Errorf("write gate.json.tmp: %w", err) }
 	if err = os.Rename(tmp, filepath.Join(esp, "gate.json")); err != nil { _ = os.Remove(tmp); return fmt.Errorf("replace gate.json: %w", err) }
-	if err = exec.Command("mount", "-o", "remount,ro", esp).Run(); err != nil { return fmt.Errorf("remount ESP read-only: %w", err) }
+	syscall.Sync()
+	if err = remountRO(); err != nil { return fmt.Errorf("remount ESP read-only: %w", err) }
 	return nil
 }
 
@@ -299,7 +354,7 @@ func settingsCategory(cfg *Config, category, esp string, items []Entry) bool {
 				switch selected {
 				case 0: cfg.ControlCenter.Enabled = !cfg.ControlCenter.Enabled
 				case 1: if v,ok:=editText("Server URL",cfg.ControlCenter.URL);ok { cfg.ControlCenter.URL=v }
-				case 3: _=netUp(*cfg); ccStatus.Store(1); go sendAudit(*cfg,items); settingsMessage("Connectivity check started")
+				case 3: if netErr:=netUp(*cfg);netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3);settingsMessage("Network error: "+netErr.Error())}else{ccStatus.Store(1);go sendAudit(*cfg,items);settingsMessage("Connectivity check started")}
 				}
 			case "Network":
 				switch selected {
@@ -308,7 +363,7 @@ func settingsCategory(cfg *Config, category, esp string, items []Entry) bool {
 				case 2: if v,ok:=editText("Netmask",cfg.Network.Netmask);ok {cfg.Network.Netmask=v}
 				case 3: if v,ok:=editText("Gateway",cfg.Network.Gateway);ok {cfg.Network.Gateway=v}
 				case 4: cfg.Network.Interface=nextInterface(cfg.Network.Interface)
-				case 6: if err:=netUp(*cfg);err!=nil {settingsMessage("Network error: "+err.Error())} else {go sendAudit(*cfg,items);settingsMessage("Network reconnect started")}
+				case 6: if err:=netUp(*cfg);err!=nil {ccDetail.Store(err.Error());ccStatus.Store(3);settingsMessage("Network error: "+err.Error())} else {ccStatus.Store(1);go sendAudit(*cfg,items);settingsMessage("Network reconnect started")}
 				}
 			case "Boot":
 				switch selected {
@@ -387,6 +442,7 @@ func settingsMachineInfo(items []Entry) {macs:=[]string{};if es,e:=os.ReadDir("/
 }
 
 func keyTimeout(d time.Duration) (string, bool, error) {
+	if stdin.Buffered() > 0 { k, err := key(); return k, true, err }
 	fd:=int(os.Stdin.Fd());if fd<0||fd>=1024{return "",false,errors.New("stdin descriptor is outside select range")}
 	var set syscall.FdSet
 	set.Bits[fd/64] |= int64(1)<<uint(fd%64)
