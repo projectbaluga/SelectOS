@@ -1,12 +1,16 @@
 //go:build linux
 package main
-import("bufio";_ "embed";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
+import("bufio";"bytes";_ "embed";"image";"image/png";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
 type Brand struct{Name string `json:"name"`;Subtitle string `json:"subtitle"`}
 type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle string `json:"subtitle"`;Order int `json:"order"`}
 type Config struct{Brand Brand `json:"brand"`;Default string `json:"default"`;Hide []string `json:"hide"`;ShowAll bool `json:"show_all_entries"`;OS []Rule `json:"os"`}
 type Entry struct{Title,Subtitle,Kind,Device,Path,Firmware,Initrd string}
 //go:embed assets/SelectOS.psf
 var font []byte
+//go:embed assets/selectos-mark.png
+var logoPNG []byte
+var logo image.Image
+func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
 func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications or operating systems were detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 func mount(s,d,t string){_=os.MkdirAll(d,0755);_=exec.Command("mount","-t",t,s,d).Run()}
@@ -23,9 +27,49 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
  var info [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])));if eno!=0{return false}
  w:=int(binary.LittleEndian.Uint32(info[0:4]));h:=int(binary.LittleEndian.Uint32(info[4:8]));bpp:=int(binary.LittleEndian.Uint32(info[24:28]));if w<320||h<200||bpp!=32{return false}
  b,e:=syscall.Mmap(int(f.Fd()),0,w*h*4,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if e!=nil{return false};defer syscall.Munmap(b)
- rect(b,w,h,0,0,w,h,0x0018202b);drawPSF(b,w,h,24,20,c.Brand.Name,0x00ffffff,2);drawPSF(b,w,h,24,54,c.Brand.Subtitle,0x00aaaaaa,1)
- for i,v:=range a{y:=94+i*36;if i==selected{rect(b,w,h,16,y,w-32,30,0x00304466)};drawPSF(b,w,h,30,y+7,fmt.Sprintf("%d. %s",i+1,v.Title),0x00ffffff,1)}
- drawPSF(b,w,h,24,h-30,"Press Enter to start",0x00ffffff,1);return true
+ rect(b,w,h,0,0,w,h,0x000b1426)
+ if logo!=nil{blitPNG(b,w,h,(w-96)/2,28,logo)}
+ drawPSFCentered(b,w,h,150,c.Brand.Name,0x00ffffff,3)
+ drawPSFCentered(b,w,h,190,c.Brand.Subtitle,0x008a9bb8,1)
+ cardW:=w-64;if cardW>560{cardW=560};if cardW<220{cardW=w-32};cardX:=(w-cardW)/2
+ cardH:=58;gap:=10;footerY:=h-34
+ listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap}
+ listY:=220
+ if listY+listH>footerY-12{listY=footerY-12-listH}
+ if listY<210{listY=210}
+ for i,v:=range a{
+  y:=listY+i*(cardH+gap);if y+cardH>footerY-8{break}
+  panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0}
+  rect(b,w,h,cardX,y,cardW,cardH,panel)
+  if i==selected{rect(b,w,h,cardX,y,2,cardH,0x005b9bff)}
+  tx:=cardX+22
+  drawPSF(b,w,h,tx,y+9,v.Title,0x00ffffff,1)
+  drawPSF(b,w,h,tx,y+32,v.Subtitle,0x00c0cbe0,1)
+ }
+ drawPSFCentered(b,w,h,footerY,"Use ↑ ↓ to choose · Enter to boot",0x008a9bb8,1)
+ return true
+}
+func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
+ if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return}
+ const size=96
+ for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=h{continue};sy:=bounds.Min.Y+dy*sh/size
+  for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=w{continue};sx:=bounds.Min.X+dx*sw/size
+   r,g,bl,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=(y*w+x)*4
+   inv:=uint32(65535)-a
+   db:=uint32(b[o])*257;dg:=uint32(b[o+1])*257;dr:=uint32(b[o+2])*257
+   b[o]=byte(((bl* a/65535+db*inv/65535)+128)/257)
+   b[o+1]=byte(((g*a/65535+dg*inv/65535)+128)/257)
+   b[o+2]=byte(((r*a/65535+dr*inv/65535)+128)/257)
+  }
+ }
+}
+func psfWidth(s string,scale int)int{
+ width:=8
+ if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{width=int(binary.LittleEndian.Uint32(font[28:32]))}
+ if scale<1{scale=1};n:=len([]rune(s));if n==0{return 0};return (n*(width+1)-1)*scale
+}
+func drawPSFCentered(b []byte,w,h,y int,s string,c uint32,scale int){
+ x:=(w-psfWidth(s,scale))/2;if x<0{x=0};drawPSF(b,w,h,x,y,s,c,scale)
 }
 func rect(b []byte,w,h,x,y,rw,rh int,c uint32){for yy:=y;yy<y+rh&&yy<h;yy++{for xx:=x;xx<x+rw&&xx<w;xx++{o:=(yy*w+xx)*4;b[o]=byte(c);b[o+1]=byte(c>>8);b[o+2]=byte(c>>16);b[o+3]=0}}}
 func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
