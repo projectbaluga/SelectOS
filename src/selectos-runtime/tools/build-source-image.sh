@@ -9,7 +9,10 @@ trap cleanup EXIT
 apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools parted util-linux busybox-static shim-signed grub-efi-amd64-signed linux-image-generic kexec-tools
 cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$W/init" .
-K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
+K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*-generic' | sort -V | tail -1)"
+if [[ -z "$K" ]]; then
+  K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
+fi
 S="$(find -L /usr/lib/shim /usr/lib/grub -type f -name 'shimx64.efi.signed' 2>/dev/null | head -1)"
 G="$(find -L /usr/lib/shim /usr/lib/grub -type f -name 'grubx64.efi.signed' 2>/dev/null | head -1)"
 MM="$(find -L /usr/lib/shim /usr/lib/grub -type f \( -name 'mmx64.efi' -o -name 'mmx64.efi.signed' \) 2>/dev/null | head -1)"
