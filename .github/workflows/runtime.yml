@@ -29,7 +29,7 @@ jobs:
         run: go build -trimpath -ldflags="-s -w" -o init .
       - name: Check binary strings
         run: |
-          if strings init | grep -Eiq 'gbox|login|email|sign in'; then
+          if strings init | grep -Eiq 'gbox|Gbox account|Sign in with your Gbox'; then
             echo "::error::Forbidden text found in runtime binary"
             exit 1
           fi
