@@ -7,7 +7,10 @@ cleanup(){ set +e; [[ -n "$M" ]] && umount "$M"; [[ -n "$L" ]] && losetup -d "$L
 trap cleanup EXIT
 (( EUID == 0 )) || { echo "Run with sudo." >&2; exit 1; }
 apt-get update
-DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools parted util-linux busybox-static shim-signed grub-efi-amd64-signed linux-image-generic kexec-tools
+DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools parted util-linux busybox-static console-setup-linux shim-signed grub-efi-amd64-signed linux-image-generic kexec-tools
+FONT="$(find /usr/share/consolefonts -type f \( -name 'Uni2-Terminus16.psf.gz' -o -name 'Lat15-Terminus16.psf.gz' \) | head -1)"
+[[ -n "$FONT" ]] || { echo "No PSF console font was installed." >&2; exit 1; }
+gzip -dc "$FONT" > "$SRC/assets/SelectOS.psf"
 cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$SRC/init" .
 K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
 S="$(find /usr/lib -type f -name 'shimx64.efi.signed' | head -1)"
