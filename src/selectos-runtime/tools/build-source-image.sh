@@ -45,10 +45,21 @@ case "$1" in
       set -- $router
       ip route replace default via "$1" dev "$interface"
     fi
+    if [ -n "$dns" ]; then
+      mkdir -p /etc
+      : > /etc/resolv.conf
+      for server in $dns; do
+        echo "nameserver $server" >> /etc/resolv.conf
+      done
+    fi
     ;;
 esac
 EOF
 chmod 755 "$W/root/bin/udhcpc.script"
+# udhcpc is a BusyBox applet; install and verify the applet symlink and lease hook.
+ln -sf busybox "$W/root/bin/udhcpc"
+[[ -x "$W/root/bin/udhcpc.script" ]] || { echo "udhcpc.script missing or not executable." >&2; exit 1; }
+[[ -L "$W/root/bin/udhcpc" ]] || { echo "BusyBox udhcpc applet link missing." >&2; exit 1; }
 ln -s ../bin/busybox "$W/root/sbin/modprobe"
 install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
