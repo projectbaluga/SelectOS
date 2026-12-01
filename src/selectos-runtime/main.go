@@ -246,18 +246,20 @@ var settingsCategories = []string{"Central Center", "Network", "Boot", "System"}
 func settingsCenter(cfg *Config, esp string, items []Entry) (bool, error) {
 	original, _ := json.Marshal(cfg)
 	changed := false
+	settingsSelected = 0
+	settingsExitDiscard = false
 	for {
-		drawSettingsMenu("Settings", settingsCategories, -1, "Up/Down: select  Enter: open  Esc: picker")
+		drawSettingsMenu("Settings", settingsCategories, settingsSelected, "Up/Down: select  Enter: open  Esc: picker")
 		k, err := key(); if err != nil { return changed, err }
 		switch k {
 		case "up", "left": settingsMenuMove(-1)
 		case "down", "right": settingsMenuMove(1)
 		case "enter":
 			switch settingsMenuSelection() {
-			case 0: if settingsCategory(cfg, "Central Center", items) { changed = true }
-			case 1: if settingsCategory(cfg, "Network", items) { changed = true }
-			case 2: if settingsCategory(cfg, "Boot", items) { changed = true }
-			case 3: if settingsCategory(cfg, "System", items) { changed = true }
+			case 0: if settingsCategory(cfg, "Central Center", esp, items) { changed = true }
+			case 1: if settingsCategory(cfg, "Network", esp, items) { changed = true }
+			case 2: if settingsCategory(cfg, "Boot", esp, items) { changed = true }
+			case 3: if settingsCategory(cfg, "System", esp, items) { if settingsExitDiscard { _ = json.Unmarshal(original, cfg); return false, nil }; return true, nil }
 			}
 		case "esc":
 			if settingsDirty(original, *cfg) {
@@ -272,11 +274,12 @@ func settingsCenter(cfg *Config, esp string, items []Entry) (bool, error) {
 }
 
 var settingsSelected int
+var settingsExitDiscard bool
 func settingsMenuMove(delta int) { settingsSelected += delta; if settingsSelected < 0 { settingsSelected = 0 }; if settingsSelected > 3 { settingsSelected = 3 } }
 func settingsMenuSelection() int { return settingsSelected }
 func settingsDirty(before []byte, cfg Config) bool { now, _ := json.Marshal(cfg); return !bytes.Equal(before, now) }
 
-func settingsCategory(cfg *Config, category string, items []Entry) bool {
+func settingsCategory(cfg *Config, category, esp string, items []Entry) bool {
 	selected := 0
 	for {
 		rows := settingsRows(cfg, category)
@@ -314,8 +317,8 @@ func settingsCategory(cfg *Config, category string, items []Entry) bool {
 				switch selected {
 				case 0: settingsMachineInfo(items)
 				case 1: if settingsConfirm("Reboot now? (Y/N)") {_=exec.Command("reboot").Run()}
-				case 2: if err:=saveConfig(*cfg, "/run/esp-"+esp);err!=nil {settingsMessage("Save failed: "+err.Error())} else {settingsMessage("Settings saved")}
-				case 3: return false
+				case 2: if err:=saveConfig(*cfg, esp);err!=nil {settingsMessage("Save failed: "+err.Error()); return false} else {settingsMessage("Settings saved"); return true}
+				case 3: if settingsConfirm("Discard all unsaved changes? (Y/N)") { settingsExitDiscard=true; return true }
 				}
 			}
 		}
@@ -347,7 +350,7 @@ func drawSettingsMenu(title string, rows []string, selected int, footer string) 
 			if e==nil {defer syscall.Munmap(b);rect(b,w,h,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(b,w,h,(w-48)/2,18,logo)}
 				drawPSFCentered(b,w,h,122,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=160
 				for i,row:=range rows {yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(b,w,h,x,yy,cw,38,panel);if i==selected{rect(b,w,h,x,yy,3,38,0x005b9bff)};drawPSF(b,w,h,x+16,yy+12,"> "+row,0x00ffffff,1)}
-				drawPSFCentered(b,h-30,1,footer,0x008a9bb8,1);return
+				drawPSFCentered(b,w,h,h-30,footer,0x008a9bb8,1);return
 			}
 		}}
 	}
