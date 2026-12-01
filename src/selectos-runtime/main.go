@@ -29,8 +29,16 @@ var countdownLabel string
 var settingsEditing bool
 
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
-func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);countdownCancelled:=false;for{currentSel.Store(int32(sel));k:="";if cfg.BootTimeout>0&&!countdownCancelled&&items[sel].Kind!="none"{for remaining:=cfg.BootTimeout;remaining>0;remaining--{countdownLabel=fmt.Sprintf("Booting %s in %ds...",items[sel].Title,remaining);render(cfg,items,sel);pressed,ready,er:=keyTimeout(time.Second);if er!=nil{return er};if ready{countdownLabel="";countdownCancelled=true;k=pressed;break};if remaining==1{countdownLabel="";if er:=boot(items[sel]);er!=nil{return er};break}}}else{countdownLabel="";render(cfg,items,sel);var er error;k,er=key();if er!=nil{return er}};if k==""{continue};switch k{case "settings":changed,er:=settingsCenter(&cfg,esp,items);if er!=nil{fmt.Println("Settings:",er)};if changed{countdownCancelled=false;if fresh,loadErr:=loadConfig(esp);loadErr==nil{cfg=fresh}else{ccDetail.Store("reload gate.json: "+loadErr.Error());ccStatus.Store(3)};items=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};if sel>=len(items){sel=len(items)-1};netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};go sendAudit(cfg,items)};case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func attachConsole() {
+	needs := false
+	for fd:=0;fd<=2;fd++ { var t syscall.Termios; _,_,e:=syscall.Syscall(syscall.SYS_IOCTL,uintptr(fd),uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&t))); if e!=0 {needs=true;break} }
+	if !needs{return}
+	c,e:=os.OpenFile("/dev/console",os.O_RDWR,0);if e!=nil{fmt.Fprintf(os.Stderr,"SelectOS: open /dev/console: %v\n",e);return};defer c.Close()
+	for fd:=0;fd<=2;fd++ {var t syscall.Termios;_,_,e:=syscall.Syscall(syscall.SYS_IOCTL,uintptr(fd),uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&t)));if e!=0{if de:=syscall.Dup2(int(c.Fd()),fd);de!=nil{fmt.Fprintf(os.Stderr,"SelectOS: dup2 console fd %d: %v\n",fd,de)}}}
+	stdin=bufio.NewReader(os.Stdin)
+}
+func main(){_ = os.Setenv("PATH","/bin:/sbin");attachConsole();if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{preRenderError("ESP with gate.marker not found",e);return e};cfg,e:=loadConfig(esp);if e!=nil{preRenderError("gate.json missing/invalid",e);return e};items:=scan(cfg);netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);countdownCancelled:=false;for{currentSel.Store(int32(sel));k:="";if cfg.BootTimeout>0&&!countdownCancelled&&items[sel].Kind!="none"{for remaining:=cfg.BootTimeout;remaining>0;remaining--{countdownLabel=fmt.Sprintf("Booting %s in %ds...",items[sel].Title,remaining);render(cfg,items,sel);pressed,ready,er:=keyTimeout(time.Second);if er!=nil{return er};if ready{countdownLabel="";countdownCancelled=true;k=pressed;break};if remaining==1{countdownLabel="";if er:=boot(items[sel]);er!=nil{return er};break}}}else{countdownLabel="";render(cfg,items,sel);var er error;k,er=key();if er!=nil{return er}};if k==""{continue};switch k{case "settings":changed,er:=settingsCenter(&cfg,esp,items);if er!=nil{fmt.Println("Settings:",er)};if changed{countdownCancelled=false;if fresh,loadErr:=loadConfig(esp);loadErr==nil{cfg=fresh}else{ccDetail.Store("reload gate.json: "+loadErr.Error());ccStatus.Store(3)};items=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};if sel>=len(items){sel=len(items)-1};netErr:=netUp(cfg);if netErr!=nil{ccDetail.Store(netErr.Error());ccStatus.Store(3)};go sendAudit(cfg,items)};case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 
 // netUp configures the selected NIC with DHCP by default, or a static IPv4 address when requested.
 func netUp(cfg Config) error {
@@ -169,65 +177,58 @@ all=append(all,firmware()...);for i:=range all{if all[i].Kind!="windows"&&all[i]
 func hidden(h []string,s string)bool{for _,p:=range h{if strings.EqualFold(p,s)||(p!=""&&strings.Contains(strings.ToLower(s),strings.ToLower(p))){return true}};return false}
 func firmware()[]Entry{var a []Entry;fs,_:=filepath.Glob("/sys/firmware/efi/efivars/Boot????-*");for _,f:=range fs{b,e:=os.ReadFile(f);if e!=nil||len(b)<8{continue};u:=[]uint16{};for i:=6;i+1<len(b);i+=2{n:=binary.LittleEndian.Uint16(b[i:]);if n==0{break};u=append(u,n)};s:=string(utf16.Decode(u));if s!=""{a=append(a,Entry{Title:s,Subtitle:"UEFI firmware entry",Kind:"firmware",Firmware:strings.ToUpper(filepath.Base(f)[4:8])})}};return a}
 func render(c Config,a []Entry,n int){renderMu.Lock();defer renderMu.Unlock();if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start. Press S for Settings.\n");if countdownLabel!=""{fmt.Println(countdownLabel)};if line,_:=connectionStatus();line!=""{fmt.Println(line)}}
+type fbChannel struct { offset,length uint32 }
+type framebuffer struct { pixels []byte; width,height,stride int; red,green,blue,transp fbChannel }
+func getFramebuffer(f *os.File)(*framebuffer,error){
+	var v [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&v[0])));if eno!=0{return nil,eno}
+	var fixed [128]byte;_,_,eno=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4602,uintptr(unsafe.Pointer(&fixed[0])));if eno!=0{return nil,eno}
+	ch:=func(o int)fbChannel{return fbChannel{binary.LittleEndian.Uint32(v[o:o+4]),binary.LittleEndian.Uint32(v[o+4:o+8])}}
+	fb:=&framebuffer{width:int(binary.LittleEndian.Uint32(v[0:4])),height:int(binary.LittleEndian.Uint32(v[4:8])),stride:int(binary.LittleEndian.Uint32(fixed[52:56])),red:ch(32),green:ch(44),blue:ch(56),transp:ch(68)}
+	bpp:=int(binary.LittleEndian.Uint32(v[24:28]));smem:=int(binary.LittleEndian.Uint32(fixed[24:28]))
+	if fb.width<320||fb.height<200||bpp!=32||fb.stride<fb.width*4||smem<=0||smem<fb.stride*fb.height||fb.red.length!=8||fb.green.length!=8||fb.blue.length!=8||(fb.transp.length!=0&&fb.transp.length!=8)||fb.red.offset+8>32||fb.green.offset+8>32||fb.blue.offset+8>32||(fb.transp.length==8&&fb.transp.offset+8>32){return nil,errors.New("unsupported framebuffer layout")}
+	pixels,err:=syscall.Mmap(int(f.Fd()),0,smem,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if err!=nil{return nil,err};fb.pixels=pixels;return fb,nil
+}
+func packPixel(fb *framebuffer,r,g,b,a uint32)uint32{
+	p:=((r&255)<<fb.red.offset)|((g&255)<<fb.green.offset)|((b&255)<<fb.blue.offset)
+	if fb.transp.length==8{p|=(a&255)<<fb.transp.offset};return p
+}
 func drawFramebuffer(c Config,a []Entry,selected int)bool{
- f,e:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if e!=nil{return false};defer f.Close()
- var info [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])));if eno!=0{return false}
- w:=int(binary.LittleEndian.Uint32(info[0:4]));h:=int(binary.LittleEndian.Uint32(info[4:8]));bpp:=int(binary.LittleEndian.Uint32(info[24:28]));if w<320||h<200||bpp!=32{return false}
- b,e:=syscall.Mmap(int(f.Fd()),0,w*h*4,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if e!=nil{return false};defer syscall.Munmap(b)
- rect(b,w,h,0,0,w,h,0x000b1426)
- if logo!=nil{blitPNG(b,w,h,(w-96)/2,28,logo)}
- drawPSFCentered(b,w,h,132,c.Brand.Name,0x00ffffff,3)
- drawPSFCentered(b,w,h,183,c.Brand.Subtitle,0x008a9bb8,1)
- cardW:=w-64;if cardW>560{cardW=560};if cardW<220{cardW=w-32};cardX:=(w-cardW)/2
- cardH:=58;gap:=10;footerY:=h-34
- listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap}
- listY:=220
- if listY+listH>footerY-12{listY=footerY-12-listH}
- if listY<210{listY=210}
- for i,v:=range a{
-  y:=listY+i*(cardH+gap);if y+cardH>footerY-8{break}
-  panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0}
-  rect(b,w,h,cardX,y,cardW,cardH,panel)
-  if i==selected{rect(b,w,h,cardX,y,2,cardH,0x005b9bff)}
-  tx:=cardX+22
-  drawPSF(b,w,h,tx,y+9,v.Title,0x00ffffff,1)
-  drawPSF(b,w,h,tx,y+32,v.Subtitle,0x00c0cbe0,1)
- }
- footer:="Up/Down: choose  Enter: boot  S: Settings";if countdownLabel!=""{footer=countdownLabel};drawPSFCentered(b,w,h,footerY,footer,0x008a9bb8,1)
- if line,color:=connectionStatus();line!=""{drawPSFCentered(b,w,h,footerY+14,line,color,1)}
- return true
+	f,e:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if e!=nil{return false};defer f.Close()
+	fb,e:=getFramebuffer(f);if e!=nil{return false};defer syscall.Munmap(fb.pixels);w,h:=fb.width,fb.height
+	rect(fb,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(fb,(w-96)/2,28,logo)}
+	drawPSFCentered(fb,132,c.Brand.Name,0x00ffffff,3);drawPSFCentered(fb,183,c.Brand.Subtitle,0x008a9bb8,1)
+	cardW:=w-64;if cardW>560{cardW=560};if cardW<220{cardW=w-32};cardX:=(w-cardW)/2;cardH:=58;gap:=10;footerY:=h-34
+	listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap};listY:=220;if listY+listH>footerY-12{listY=footerY-12-listH};if listY<210{listY=210}
+	for i,v:=range a{y:=listY+i*(cardH+gap);if y+cardH>footerY-8{break};panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(fb,cardX,y,cardW,cardH,panel);if i==selected{rect(fb,cardX,y,2,cardH,0x005b9bff)};tx:=cardX+22;drawPSF(fb,tx,y+9,v.Title,0x00ffffff,1);drawPSF(fb,tx,y+32,v.Subtitle,0x00c0cbe0,1)}
+	footer:="Up/Down: choose  Enter: boot  S: Settings";if countdownLabel!=""{footer=countdownLabel};drawPSFCentered(fb,footerY,footer,0x008a9bb8,1);if line,color:=connectionStatus();line!=""{drawPSFCentered(fb,footerY+14,line,color,1)};return true
+}
+func preRenderError(message string,cause error){
+	f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if err==nil{if fb,fe:=getFramebuffer(f);fe==nil{defer syscall.Munmap(fb.pixels);rect(fb,0,0,fb.width,fb.height,0x00100808);drawPSFCentered(fb,fb.height/3,"SelectOS RECOVERY",0x00ffffff,2);drawPSFCentered(fb,fb.height/3+48,message,0x00ffaaaa,1);detail:=cause.Error();if len(detail)>100{detail=detail[:97]+"..."};drawPSFCentered(fb,fb.height/3+78,detail,0x00dddddd,1);_=f.Close();return};_=f.Close()}
+	fmt.Printf("\033[2J\033[HSelectOS RECOVERY\n\n%s\nError: %v\n",message,cause)
 }
 func connectionStatus()(string,uint32){switch ccStatus.Load(){case 1:return "Central Center: Connecting...",0x008a9bb8;case 2:return "Central Center: Connected",0x0033cc66;case 3:line:="Central Center: Offline";if detail,ok:=ccDetail.Load().(string);ok&&detail!=""{line+=" — "+detail};if len(line)>80{line=line[:77]+"..."};return line,0x00cc5555;default:return "",0}}
 
-func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
- if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return}
- const size=96
- for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=h{continue};sy:=bounds.Min.Y+dy*sh/size
-  for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=w{continue};sx:=bounds.Min.X+dx*sw/size
-   r,g,bl,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=(y*w+x)*4
-   inv:=uint32(65535)-a
-   db:=uint32(b[o])*257;dg:=uint32(b[o+1])*257;dr:=uint32(b[o+2])*257
-   b[o]=byte(((bl+db*inv/65535)+128)/257)
-   b[o+1]=byte(((g+dg*inv/65535)+128)/257)
-   b[o+2]=byte(((r+dr*inv/65535)+128)/257)
-  }
- }
+func blitPNG(fb *framebuffer,dstX,dstY int,img image.Image){
+	if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return};const size=96
+	for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=fb.height{continue};sy:=bounds.Min.Y+dy*sh/size
+		for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=fb.width{continue};sx:=bounds.Min.X+dx*sw/size;r,g,b,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=y*fb.stride+x*4
+			old:=binary.LittleEndian.Uint32(fb.pixels[o:o+4]);extract:=func(v uint32,ch fbChannel)uint32{if ch.length==0{return 0};return (v>>ch.offset)&255}
+			or,og,ob:=extract(old,fb.red),extract(old,fb.green),extract(old,fb.blue);aa:=a/257;blend:=func(src,dst uint32)uint32{return (src*aa+dst*(255-aa)+127)/255}
+			p:=packPixel(fb,blend(r/257,or),blend(g/257,og),blend(b/257,ob),255);binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)
+		}
+	}
 }
 func psfWidth(s string,scale int)int{
  width:=8
  if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{width=int(binary.LittleEndian.Uint32(font[28:32]))}
  if scale<1{scale=1};n:=len([]rune(s));if n==0{return 0};return (n*(width+1)-1)*scale
 }
-func drawPSFCentered(b []byte,w,h,y int,s string,c uint32,scale int){
- x:=(w-psfWidth(s,scale))/2;if x<0{x=0};drawPSF(b,w,h,x,y,s,c,scale)
-}
-func rect(b []byte,w,h,x,y,rw,rh int,c uint32){for yy:=y;yy<y+rh&&yy<h;yy++{for xx:=x;xx<x+rw&&xx<w;xx++{o:=(yy*w+xx)*4;b[o]=byte(c);b[o+1]=byte(c>>8);b[o+2]=byte(c>>16);b[o+3]=0}}}
-func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
- if len(font)<32{return};charsize:=0;height:=0;width:=8;offset:=32;glyphs:=256
- if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{offset=int(binary.LittleEndian.Uint32(font[8:12]));charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
- if width<1||height<1||charsize<1{return}
- for _,r:=range s{n:=int(r);if n<0||n>=glyphs{n=int('?')};start:=offset+n*charsize;if start+charsize>len(font){x+=(width+1)*scale;continue}
- for yy:=0;yy<height;yy++{row:=font[start+yy*((width+7)/8)];for xx:=0;xx<width;xx++{if row&(1<<uint(xx%8))!=0{rect(b,w,h,x+xx*scale,y+yy*scale,scale,scale,c)}}};x+=(width+1)*scale}
+func drawPSFCentered(fb *framebuffer,y int,s string,c uint32,scale int){x:=(fb.width-psfWidth(s,scale))/2;if x<0{x=0};drawPSF(fb,x,y,s,c,scale)}
+func rect(fb *framebuffer,x,y,rw,rh int,c uint32){p:=packPixel(fb,(c>>16)&255,(c>>8)&255,c&255,255);for yy:=y;yy<y+rh&&yy<fb.height;yy++{if yy<0{continue};for xx:=x;xx<x+rw&&xx<fb.width;xx++{if xx<0{continue};o:=yy*fb.stride+xx*4;binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)}}}
+func drawPSF(fb *framebuffer,x,y int,s string,c uint32,scale int){
+	if len(font)<32{return};charsize:=0;height:=0;width:=8;offset:=32;glyphs:=256
+	if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{offset=int(binary.LittleEndian.Uint32(font[8:12]));charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
+	if width<1||height<1||charsize<1{return};for _,r:=range s{n:=int(r);if n<0||n>=glyphs{n=int('?')};start:=offset+n*charsize;if start+charsize>len(font){x+=(width+1)*scale;continue};for yy:=0;yy<height;yy++{row:=font[start+yy*((width+7)/8)];for xx:=0;xx<width;xx++{if row&(1<<uint(xx%8))!=0{rect(fb,x+xx*scale,y+yy*scale,scale,scale,c)}}};x+=(width+1)*scale}
 }
 func key() (string, error) {
 	fd := uintptr(os.Stdin.Fd())
@@ -274,7 +275,16 @@ func key() (string, error) {
 	return "", nil
 }
 func boot(v Entry)error{if v.Kind=="none"{return nil};if v.Kind=="firmware"{n,e:=strconv.ParseUint(v.Firmware,16,16);if e!=nil{return e};p:="/sys/firmware/efi/efivars/BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c";b:=make([]byte,6);binary.LittleEndian.PutUint32(b,7);binary.LittleEndian.PutUint16(b[4:],uint16(n));if e=os.WriteFile(p,b,0600);e!=nil{return e};return exec.Command("reboot").Run()};if v.Kind=="efi"||v.Kind=="windows"{return fmt.Errorf("Select the matching UEFI firmware entry for %s",v.Title)};if v.Kind=="kernel"{args:=[]string{"-l",v.Path,"--reuse-cmdline"};if v.Initrd!=""{args=append(args,"--initrd="+v.Initrd)};if e:=exec.Command("kexec",args...).Run();e!=nil{return e};return exec.Command("kexec","-e").Run()};return errors.New("Unsupported boot target")}
-func emergency(e error){fmt.Fprintln(os.Stderr,"SelectOS stopped:",e);fmt.Fprintln(os.Stderr,"Emergency shell.");_=exec.Command("/bin/sh").Run();for{time.Sleep(time.Hour)}}
+func emergency(e error) {
+	c,openErr:=os.OpenFile("/dev/console",os.O_RDWR,0)
+	if openErr!=nil {fmt.Fprintf(os.Stderr,"SelectOS RECOVERY: cannot open /dev/console: %v\nOriginal error: %v\n",openErr,e);for{time.Sleep(time.Hour)}}
+	defer c.Close()
+	fmt.Fprintf(c,"\n========================================\n  SelectOS RECOVERY\n========================================\nError: %v\nStarting emergency shell...\n",e)
+	shell:=func(path string,args ...string)error{cmd:=exec.Command(path,args...);cmd.Stdin=c;cmd.Stdout=c;cmd.Stderr=c;return cmd.Run()}
+	if err:=shell("/bin/sh");err!=nil{fmt.Fprintf(c,"SelectOS RECOVERY: /bin/sh failed: %v\nTrying /bin/busybox sh...\n",err);if fallback:=shell("/bin/busybox","sh");fallback!=nil{fmt.Fprintf(c,"SelectOS RECOVERY: /bin/busybox sh failed: %v\n",fallback)}}
+	fmt.Fprintln(c,"SelectOS RECOVERY: emergency shell exited; system will remain halted.")
+	for{time.Sleep(time.Hour)}
+}
 
 
 // saveConfig safely updates gate.json on the mounted ESP and restores its read-only state.
@@ -398,23 +408,11 @@ func settingsRows(c *Config, category string) []string {
 	}
 }
 
-func drawSettingsMenu(title string, rows []string, selected int, footer string) {
-	renderMu.Lock(); defer renderMu.Unlock()
-	if f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);err==nil {
-		defer f.Close();var info [160]byte
-		_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])))
-		if eno==0 {w:=int(binary.LittleEndian.Uint32(info[0:4]));h:=int(binary.LittleEndian.Uint32(info[4:8]));if w>=320&&h>=200&&int(binary.LittleEndian.Uint32(info[24:28]))==32 {
-			b,e:=syscall.Mmap(int(f.Fd()),0,w*h*4,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED)
-			if e==nil {defer syscall.Munmap(b);rect(b,w,h,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(b,w,h,(w-48)/2,18,logo)}
-				drawPSFCentered(b,w,h,122,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=160
-				for i,row:=range rows {yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(b,w,h,x,yy,cw,38,panel);if i==selected{rect(b,w,h,x,yy,3,38,0x005b9bff)};drawPSF(b,w,h,x+16,yy+12,"> "+row,0x00ffffff,1)}
-				drawPSFCentered(b,w,h,h-30,footer,0x008a9bb8,1);return
-			}
-		}}
-	}
-	fmt.Print("\033[2J\033[H");fmt.Printf("=== %s ===\n\n",title)
-	for i,row:=range rows {prefix:="  ";if i==selected{prefix="> "};fmt.Printf("%s%d. %s\n",prefix,i+1,row)}
-	fmt.Printf("\n%s\n",footer)
+func drawSettingsMenu(title string,rows []string,selected int,footer string){
+	renderMu.Lock();defer renderMu.Unlock()
+	if f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);err==nil{if fb,e:=getFramebuffer(f);e==nil{defer syscall.Munmap(fb.pixels);_=f.Close();w,h:=fb.width,fb.height;rect(fb,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(fb,(w-48)/2,18,logo)};drawPSFCentered(fb,122,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=160
+		for i,row:=range rows{yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(fb,x,yy,cw,38,panel);if i==selected{rect(fb,x,yy,3,38,0x005b9bff)};drawPSF(fb,x+16,yy+12,"> "+row,0x00ffffff,1)};drawPSFCentered(fb,h-30,footer,0x008a9bb8,1);return};_=f.Close()}
+	fmt.Print("\033[2J\033[H");fmt.Printf("=== %s ===\n\n",title);for i,row:=range rows{prefix:="  ";if i==selected{prefix="> "};fmt.Printf("%s%d. %s\n",prefix,i+1,row)};fmt.Printf("\n%s\n",footer)
 }
 func settingsMessage(msg string) { drawSettingsMenu("Settings",[]string{msg,"Press any key"},0,"");_,_=key() }
 func settingsConfirm(prompt string) bool {drawSettingsMenu("Confirm",[]string{prompt,"Y = yes   N/Esc = no"},0,"");for{ k,_:=key();if strings.EqualFold(k,"y"){return true};if k=="esc"||strings.EqualFold(k,"n"){return false} } }
