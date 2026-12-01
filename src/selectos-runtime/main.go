@@ -30,7 +30,7 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
 func rect(b []byte,w,h,x,y,rw,rh int,c uint32){for yy:=y;yy<y+rh&&yy<h;yy++{for xx:=x;xx<x+rw&&xx<w;xx++{o:=(yy*w+xx)*4;b[o]=byte(c);b[o+1]=byte(c>>8);b[o+2]=byte(c>>16);b[o+3]=0}}}
 func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
  if len(font)<32{return};charsize:=0;height:=0;width:=8;offset:=32;glyphs:=256
- if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
+ if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{offset=int(binary.LittleEndian.Uint32(font[8:12]));charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
  if width<1||height<1||charsize<1{return}
  for _,r:=range s{n:=int(r);if n<0||n>=glyphs{n=int('?')};start:=offset+n*charsize;if start+charsize>len(font){x+=(width+1)*scale;continue}
  for yy:=0;yy<height;yy++{row:=font[start+yy*((width+7)/8)];for xx:=0;xx<width;xx++{if row&(1<<uint(7-(xx%8)))!=0{rect(b,w,h,x+xx*scale,y+yy*scale,scale,scale,c)}}};x+=(width+1)*scale}
