@@ -1,6 +1,6 @@
 //go:build linux
 package main
-import("bufio";"bytes";"context";_ "embed";"image";"image/png";"net";"net/http";"io";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
+import("bufio";"bytes";"context";_ "embed";"image";"image/png";"net";"net/http";"io";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"sync";"sync/atomic";"syscall";"time";"unsafe";"unicode/utf16")
 type Brand struct{Name string `json:"name"`;Subtitle string `json:"subtitle"`}
 type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle string `json:"subtitle"`;Order int `json:"order"`}
 type Config struct {
@@ -18,9 +18,14 @@ var font []byte
 //go:embed assets/selectos-mark.png
 var logoPNG []byte
 var logo image.Image
+
+var ccStatus atomic.Int32
+var currentSel atomic.Int32
+var renderMu sync.Mutex
+
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);go sendAudit(cfg,items);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);for{currentSel.Store(int32(sel));render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 
 // netUp configures the selected NIC with DHCP by default, or a static IPv4 address when requested.
 func netUp(cfg Config) error {
@@ -65,7 +70,16 @@ func readText(path string) string {
 }
 
 func sendAudit(cfg Config, items []Entry) {
-	if !cfg.ControlCenter.Enabled || strings.TrimSpace(cfg.ControlCenter.URL) == "" { return }
+	if !cfg.ControlCenter.Enabled || strings.TrimSpace(cfg.ControlCenter.URL) == "" {
+		ccStatus.Store(0)
+		return
+	}
+	ccStatus.Store(1)
+	finalStatus := int32(3)
+	defer func() {
+		ccStatus.Store(finalStatus)
+		render(cfg, items, int(currentSel.Load()))
+	}()
 	macs := make([]string, 0)
 	ifaces, _ := os.ReadDir("/sys/class/net")
 	for _, iface := range ifaces {
@@ -129,6 +143,7 @@ func sendAudit(cfg Config, items []Entry) {
 	client := &http.Client{Timeout: 5 * time.Second}
 	resp, err := client.Post(url, "application/json", bytes.NewReader(body))
 	if err != nil { return }
+	finalStatus = 2
 	_, _ = io.Copy(io.Discard, resp.Body)
 	_ = resp.Body.Close()
 }
@@ -141,7 +156,7 @@ func scan(c Config)[]Entry{var all,fallback []Entry;for _,d:=range partitions(){
 all=append(all,firmware()...);for i:=range all{if all[i].Kind!="windows"&&all[i].Kind!="efi"{continue};needle:=strings.ToLower(all[i].Title);if all[i].Kind=="windows"{needle="windows"};for _,fw:=range all{if fw.Kind=="firmware"&&strings.Contains(strings.ToLower(fw.Title),needle){all[i].Kind="firmware";all[i].Firmware=fw.Firmware;break}}};seen:=map[string]bool{};out:=all[:0];for _,v:=range all{k:=v.Kind+v.Device+v.Path+v.Firmware;if seen[k]||hidden(c.Hide,v.Title){continue};seen[k]=true;for _,r:=range c.OS{if r.Match!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(r.Match)){if r.Name!=""{v.Title=r.Name};if r.Subtitle!=""{v.Subtitle=r.Subtitle}}};if hidden(c.Hide,v.Title){continue};out=append(out,v)};rank:=func(v Entry)int{for _,r:=range c.OS{if r.Order>0&&r.Name!=""&&strings.EqualFold(v.Title,r.Name){return r.Order}};return 100000};sort.SliceStable(out,func(i,j int)bool{ri,rj:=rank(out[i]),rank(out[j]);if ri!=rj{return ri<rj};return out[i].Title<out[j].Title});if len(out)==0{out=append(out,fallback...)};return out}
 func hidden(h []string,s string)bool{for _,p:=range h{if strings.EqualFold(p,s)||(p!=""&&strings.Contains(strings.ToLower(s),strings.ToLower(p))){return true}};return false}
 func firmware()[]Entry{var a []Entry;fs,_:=filepath.Glob("/sys/firmware/efi/efivars/Boot????-*");for _,f:=range fs{b,e:=os.ReadFile(f);if e!=nil||len(b)<8{continue};u:=[]uint16{};for i:=6;i+1<len(b);i+=2{n:=binary.LittleEndian.Uint16(b[i:]);if n==0{break};u=append(u,n)};s:=string(utf16.Decode(u));if s!=""{a=append(a,Entry{Title:s,Subtitle:"UEFI firmware entry",Kind:"firmware",Firmware:strings.ToUpper(filepath.Base(f)[4:8])})}};return a}
-func render(c Config,a []Entry,n int){if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start.\n")}
+func render(c Config,a []Entry,n int){renderMu.Lock();defer renderMu.Unlock();if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start.\n");if line,_:=connectionStatus();line!=""{fmt.Println(line)}}
 func drawFramebuffer(c Config,a []Entry,selected int)bool{
  f,e:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if e!=nil{return false};defer f.Close()
  var info [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])));if eno!=0{return false}
@@ -167,8 +182,11 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
   drawPSF(b,w,h,tx,y+32,v.Subtitle,0x00c0cbe0,1)
  }
  drawPSFCentered(b,w,h,footerY,"Use Up/Down to choose - Enter to boot",0x008a9bb8,1)
+ if line,color:=connectionStatus();line!=""{drawPSFCentered(b,w,h,footerY+14,line,color,1)}
  return true
 }
+func connectionStatus()(string,uint32){switch ccStatus.Load(){case 1:return "Central Center: Connecting...",0x008a9bb8;case 2:return "Central Center: Connected",0x0033cc66;case 3:return "Central Center: Offline",0x00cc5555;default:return "",0}}
+
 func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
  if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return}
  const size=96
