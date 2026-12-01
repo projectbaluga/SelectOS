@@ -7,7 +7,7 @@ type Config struct{Brand Brand `json:"brand"`;Default string `json:"default"`;Hi
 type Entry struct{Title,Subtitle,Kind,Device,Path,Firmware,Initrd string}
 //go:embed assets/SelectOS.psf
 var font []byte
-func main(){if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
+func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
 func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");for _,m:=range []string{"nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);if len(items)==0{return errors.New("No bootable operating systems were found")};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":return boot(items[sel])}}}
 func mount(s,d,t string){_=os.MkdirAll(d,0755);_=exec.Command("mount","-t",t,s,d).Run()}
 func partitions()[]string{ds,_:=os.ReadDir("/sys/class/block");var a []string;for _,d:=range ds{if _,e:=os.Stat(filepath.Join("/sys/class/block",d.Name(),"partition"));e==nil{a=append(a,"/dev/"+d.Name())}};sort.Strings(a);return a}
