@@ -2,6 +2,11 @@ name: Build SelectOS image
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'src/selectos-runtime/**'
+      - 'src/selectos-runtime/tools/build-source-image.sh'
+      - '.github/workflows/build-image.yml'
 
 permissions:
   contents: read
@@ -9,12 +14,42 @@ permissions:
 
 jobs:
 
+  build-source:
+    name: Build and commit source image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build source image
+        run: sudo bash src/selectos-runtime/tools/build-source-image.sh
+
+      - name: Compress source image
+        run: gzip -9 -c dist/selectos-source.img > selectos-source.img.gz
+
+      - name: Commit source image if changed
+        run: |
+          if git diff --quiet -- selectos-source.img.gz; then
+            echo "Source image is unchanged."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add selectos-source.img.gz
+          git commit -m "Update generated SelectOS source image"
+          git push origin HEAD:main
+
   build:
     name: Build bootable image
+    needs: build-source
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          ref: main
 
       - name: Install build dependencies
         run: |
