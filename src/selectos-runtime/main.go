@@ -29,8 +29,8 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
  b,e:=syscall.Mmap(int(f.Fd()),0,w*h*4,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if e!=nil{return false};defer syscall.Munmap(b)
  rect(b,w,h,0,0,w,h,0x000b1426)
  if logo!=nil{blitPNG(b,w,h,(w-96)/2,28,logo)}
- drawPSFCentered(b,w,h,150,c.Brand.Name,0x00ffffff,3)
- drawPSFCentered(b,w,h,190,c.Brand.Subtitle,0x008a9bb8,1)
+ drawPSFCentered(b,w,h,132,c.Brand.Name,0x00ffffff,3)
+ drawPSFCentered(b,w,h,183,c.Brand.Subtitle,0x008a9bb8,1)
  cardW:=w-64;if cardW>560{cardW=560};if cardW<220{cardW=w-32};cardX:=(w-cardW)/2
  cardH:=58;gap:=10;footerY:=h-34
  listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap}
@@ -57,9 +57,9 @@ func blitPNG(b []byte,w,h,dstX,dstY int,img image.Image){
    r,g,bl,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=(y*w+x)*4
    inv:=uint32(65535)-a
    db:=uint32(b[o])*257;dg:=uint32(b[o+1])*257;dr:=uint32(b[o+2])*257
-   b[o]=byte(((bl* a/65535+db*inv/65535)+128)/257)
-   b[o+1]=byte(((g*a/65535+dg*inv/65535)+128)/257)
-   b[o+2]=byte(((r*a/65535+dr*inv/65535)+128)/257)
+   b[o]=byte(((bl+db*inv/65535)+128)/257)
+   b[o+1]=byte(((g+dg*inv/65535)+128)/257)
+   b[o+2]=byte(((r+dr*inv/65535)+128)/257)
   }
  }
 }
