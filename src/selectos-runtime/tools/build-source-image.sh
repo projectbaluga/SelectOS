@@ -18,6 +18,8 @@ G="$(find /usr/lib -type f -name 'grubx64.efi.signed' | head -1)"
 MM="$(find /usr/lib -type f \( -name 'mmx64.efi' -o -name 'mmx64.efi.signed' \) | head -1)"
 [[ -s "$K" && -s "$S" && -s "$G" && -s "$MM" ]] || { echo "Signed Ubuntu boot payloads missing." >&2; exit 1; }
 mkdir -p "$W/root"/{bin,sbin,dev,proc,sys,run,lib/modules}
+mknod -m 600 "$W/root/dev/console" c 5 1
+mknod -m 666 "$W/root/dev/null" c 1 3
 install -m755 /bin/busybox "$W/root/bin/busybox"
 for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
 install -m755 "$SRC/init" "$W/root/init"
