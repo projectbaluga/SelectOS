@@ -38,7 +38,7 @@ func netUp(cfg Config) error {
 	if strings.TrimSpace(cfg.Network.IP) == "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
-		return exec.CommandContext(ctx, "udhcpc", "-i", iface, "-n", "-q", "-T", "3", "-t", "3").Run()
+		return exec.CommandContext(ctx, "udhcpc", "-i", iface, "-s", "/bin/udhcpc.script", "-n", "-q", "-T", "3", "-t", "3").Run()
 	}
 
 	address := strings.TrimSpace(cfg.Network.IP)
