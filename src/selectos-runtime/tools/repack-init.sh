@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
+# boot/select.img is prebuilt; source changes take effect only after this helper runs.
 ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
 SRC="$ROOT/src/selectos-runtime"
 IMAGE="${1:-$ROOT/boot/select.img}"
@@ -10,7 +11,7 @@ command -v cpio >/dev/null || { echo "cpio is required." >&2; exit 1; }
 TMP="$(mktemp -d)"
 cleanup(){ rm -rf "$TMP"; }
 trap cleanup EXIT
-CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$TMP/init" "$SRC"
+(cd "$SRC" && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$TMP/init" .)
 mkdir "$TMP/root"
 zstd -q -d -c "$IMAGE" | (cd "$TMP/root" && cpio -idm --quiet --no-absolute-filenames)
 install -m 0755 "$TMP/init" "$TMP/root/init"
