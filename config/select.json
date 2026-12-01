@@ -2,8 +2,8 @@
   "_help": "Edit with Notepad. Save as plain text. New operating systems appear on their own; add a rule below only to rename, reorder, hide, or give an OS its own icon.",
   "brand": { "name": "SelectOS", "subtitle": "Multi-boot Selector" },
   "default": "",
-  "network": { "ip": "", "netmask": "", "gateway": "", "interface": "auto" },
-  "control_center": { "url": "", "enabled": false },
+  "network": {},
+  "control_center": { "url": "http://10.10.95.254:8088", "enabled": true },
   "hide": [],
   "show_all_entries": false,
   "os": [

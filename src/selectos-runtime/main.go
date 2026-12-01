@@ -1,6 +1,6 @@
 //go:build linux
 package main
-import("bufio";"bytes";_ "embed";"image";"image/png";"net";"net/http";"io";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
+import("bufio";"bytes";"context";_ "embed";"image";"image/png";"net";"net/http";"io";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
 type Brand struct{Name string `json:"name"`;Subtitle string `json:"subtitle"`}
 type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle string `json:"subtitle"`;Order int `json:"order"`}
 type Config struct {
@@ -22,17 +22,25 @@ func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
 func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);go sendAudit(cfg,items);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};for{render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 
-// netUp configures the selected NIC with a static IPv4 address when requested.
+// netUp configures the selected NIC with DHCP by default, or a static IPv4 address when requested.
 func netUp(cfg Config) error {
-	if strings.TrimSpace(cfg.Network.IP) == "" { return nil }
 	iface := strings.TrimSpace(cfg.Network.Interface)
 	if iface == "" || iface == "auto" {
 		entries, err := os.ReadDir("/sys/class/net")
 		if err != nil { return err }
-		for _, entry := range entries { if entry.Name() != "lo" { iface = entry.Name(); break } }
+		for _, entry := range entries {
+			if entry.Name() != "lo" { iface = entry.Name(); break }
+		}
 	}
 	if iface == "" || iface == "lo" { return errors.New("no usable network interface found") }
 	if err := exec.Command("ip", "link", "set", iface, "up").Run(); err != nil { return err }
+
+	if strings.TrimSpace(cfg.Network.IP) == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return exec.CommandContext(ctx, "udhcpc", "-i", iface, "-s", "/bin/udhcpc.script", "-n", "-q", "-T", "3", "-t", "3").Run()
+	}
+
 	address := strings.TrimSpace(cfg.Network.IP)
 	prefix := 32
 	if mask := strings.TrimSpace(cfg.Network.Netmask); mask != "" {
