@@ -21,7 +21,28 @@ install -m755 /bin/busybox "$W/root/bin/busybox"
 for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
 install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
-if [[ -d "/lib/modules/$KV" ]]; then cp -a "/lib/modules/$KV" "$W/root/lib/modules/"; depmod -b "$W/root" "$KV" || true; fi
+if [[ -d "/lib/modules/$KV" ]]; then
+  MODSRC="/lib/modules/$KV"
+  MODDST="$W/root/lib/modules/$KV"
+  mkdir -p "$MODDST/kernel"
+  # Copy only the subtrees the runtime needs:
+  for d in \
+    kernel/drivers/ata kernel/drivers/block kernel/drivers/nvme \
+    kernel/drivers/scsi kernel/drivers/cdrom \
+    kernel/drivers/usb kernel/drivers/hid \
+    kernel/drivers/virtio kernel/drivers/video \
+    kernel/fs kernel/lib kernel/crypto kernel/arch; do
+    if [[ -d "$MODSRC/$d" ]]; then
+      mkdir -p "$MODDST/$(dirname "$d")"
+      cp -a "$MODSRC/$d" "$MODDST/$d"
+    fi
+  done
+  # Copy module metadata files needed by depmod/modprobe
+  for f in modules.builtin modules.builtin.modinfo modules.order; do
+    [[ -f "$MODSRC/$f" ]] && cp -a "$MODSRC/$f" "$MODDST/$f"
+  done
+  depmod -b "$W/root" "$KV" || true
+fi
 install -m755 "$(command -v kexec)" "$W/root/sbin/kexec"
 ldd "$(command -v kexec)" | awk '/=> \//{print $3} /^\//{print $1}' | while read -r x; do [[ -f "$x" ]] || continue; mkdir -p "$W/root$(dirname "$x")"; cp -L "$x" "$W/root$x"; done
 (cd "$W/root" && find . -print0 | cpio --null -o --format=newc --owner=0:0 | zstd -19 -T0 > "$W/GATE.IMG")
