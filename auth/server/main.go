@@ -51,7 +51,6 @@ func main() {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.dashboard)
 	mux.HandleFunc("GET /dashboard/", s.dashboard)
-	mux.HandleFunc("GET /dashboard/selectos-mark.png", s.dashboardLogo)
 	mux.HandleFunc("GET /healthz", s.health)
 	mux.HandleFunc("POST /v1/auth/login", s.login)
 	mux.HandleFunc("GET /v1/auth/me", s.auth(s.me))
@@ -65,13 +64,6 @@ func main() {
 	srv := &http.Server{Addr:addr, Handler:securityHeaders(mux), ReadHeaderTimeout:5*time.Second, ReadTimeout:10*time.Second, WriteTimeout:15*time.Second, IdleTimeout:60*time.Second}
 	log.Printf("SelectOS auth server listening on %s", addr)
 	log.Fatal(srv.ListenAndServe())
-}
-
-func (s *Server) dashboardLogo(w http.ResponseWriter, r *http.Request) {
-	logo, err := dashboardFiles.ReadFile("static/selectos-mark.png")
-	if err != nil { http.Error(w, "logo unavailable", http.StatusInternalServerError); return }
-	w.Header().Set("Content-Type", "image/png")
-	_, _ = w.Write(logo)
 }
 
 func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) {
