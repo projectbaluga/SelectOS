@@ -11,7 +11,7 @@ DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools
 FONT="$(find /usr/share/consolefonts -type f \( -name 'Uni2-Terminus16.psf.gz' -o -name 'Lat15-Terminus16.psf.gz' \) | head -1)"
 [[ -n "$FONT" ]] || { echo "No PSF console font was installed." >&2; exit 1; }
 gzip -dc "$FONT" > "$SRC/assets/SelectOS.psf"
-cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$SRC/init" .
+cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$W/init" .
 K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
 S="$(find /usr/lib -type f -name 'shimx64.efi.signed' | head -1)"
 G="$(find /usr/lib -type f -name 'grubx64.efi.signed' | head -1)"
@@ -22,7 +22,7 @@ mknod -m 600 "$W/root/dev/console" c 5 1
 mknod -m 666 "$W/root/dev/null" c 1 3
 install -m755 /bin/busybox "$W/root/bin/busybox"
 for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls; do ln -s busybox "$W/root/bin/$a"; done
-install -m755 "$SRC/init" "$W/root/init"
+install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
 if [[ -d "/lib/modules/$KV" ]]; then cp -a "/lib/modules/$KV" "$W/root/lib/modules/"; depmod -b "$W/root" "$KV" || true; fi
 install -m755 "$(command -v kexec)" "$W/root/sbin/kexec"
