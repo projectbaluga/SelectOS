@@ -34,13 +34,15 @@ func netUp(cfg Config) error {
 	if iface == "" || iface == "lo" { return errors.New("no usable network interface found") }
 	if err := exec.Command("ip", "link", "set", iface, "up").Run(); err != nil { return err }
 	address := strings.TrimSpace(cfg.Network.IP)
+	prefix := 32
 	if mask := strings.TrimSpace(cfg.Network.Netmask); mask != "" {
 		ipMask := net.ParseIP(mask)
 		if ipMask == nil || ipMask.To4() == nil { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
-		prefix, _ := net.IPMask(ipMask.To4()).Size()
-		if prefix < 0 { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
-		address += "/" + strconv.Itoa(prefix)
+		var bits int
+		prefix, bits = net.IPMask(ipMask.To4()).Size()
+		if bits != 32 { return fmt.Errorf("invalid IPv4 netmask %q", mask) }
 	}
+	address += "/" + strconv.Itoa(prefix)
 	if err := exec.Command("ip", "addr", "add", address, "dev", iface).Run(); err != nil { return err }
 	if gateway := strings.TrimSpace(cfg.Network.Gateway); gateway != "" {
 		if err := exec.Command("ip", "route", "add", "default", "via", gateway).Run(); err != nil { return err }
