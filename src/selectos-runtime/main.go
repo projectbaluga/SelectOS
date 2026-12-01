@@ -442,13 +442,24 @@ func settingsMachineInfo(items []Entry) {macs:=[]string{};if es,e:=os.ReadDir("/
 }
 
 func keyTimeout(d time.Duration) (string, bool, error) {
+	fd := int(os.Stdin.Fd())
+	if fd < 0 || fd >= 1024 { return "", false, errors.New("stdin descriptor is outside select range") }
+	var old syscall.Termios
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCGETS), uintptr(unsafe.Pointer(&old)))
+	if errno != 0 { return "", false, errno }
+	raw := old
+	raw.Lflag &^= syscall.ICANON | syscall.ECHO
+	raw.Cc[syscall.VMIN] = 1
+	_, _, errno = syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(&raw)))
+	if errno != 0 { return "", false, errno }
+	defer syscall.Syscall(syscall.SYS_IOCTL, uintptr(fd), uintptr(syscall.TCSETS), uintptr(unsafe.Pointer(&old)))
 	if stdin.Buffered() > 0 { k, err := key(); return k, true, err }
-	fd:=int(os.Stdin.Fd());if fd<0||fd>=1024{return "",false,errors.New("stdin descriptor is outside select range")}
 	var set syscall.FdSet
-	set.Bits[fd/64] |= int64(1)<<uint(fd%64)
-	tv:=syscall.NsecToTimeval(d.Nanoseconds())
-	n,err:=syscall.Select(fd+1,&set,nil,nil,&tv)
-	if err!=nil{return "",false,err}
-	if n==0{return "",false,nil}
-	k,err:=key();return k,true,err
+	set.Bits[fd/64] |= int64(1) << uint(fd%64)
+	tv := syscall.NsecToTimeval(d.Nanoseconds())
+	n, err := syscall.Select(fd+1, &set, nil, nil, &tv)
+	if err != nil { return "", false, err }
+	if n == 0 { return "", false, nil }
+	k, err := key()
+	return k, true, err
 }
