@@ -10,7 +10,7 @@ apt-get update
 DEBIAN_FRONTEND=noninteractive apt-get install -y golang-go cpio zstd dosfstools parted util-linux busybox-static shim-signed grub-efi-amd64-signed linux-image-generic kexec-tools
 cd "$SRC"; CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o "$W/init" .
 K="$(find /boot -maxdepth 1 -type f -name 'vmlinuz-*' | sort -V | tail -1)"
-S="$(find /usr/lib -type f -name 'shimx64.efi.signed' | head -1)"
+S="$(find -L /usr/lib -type f -name 'shimx64.efi.signed' | head -1)"
 G="$(find /usr/lib -type f -name 'grubx64.efi.signed' | head -1)"
 MM="$(find /usr/lib -type f \( -name 'mmx64.efi' -o -name 'mmx64.efi.signed' \) | head -1)"
 [[ -s "$K" && -s "$S" && -s "$G" && -s "$MM" ]] || { echo "Signed Ubuntu boot payloads missing." >&2; exit 1; }
