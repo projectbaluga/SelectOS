@@ -17,3 +17,4 @@ EFI/BOOT/mmx64.efi
 # OS junk
 .DS_Store
 Thumbs.db
+auth/server/server
