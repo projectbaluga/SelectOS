@@ -30,6 +30,7 @@ jobs:
         run: gzip -9 -c dist/selectos-source.img > selectos-source.img.gz
 
       - name: Commit source image if changed
+        if: github.ref == 'refs/heads/main'
         run: |
           if git diff --quiet -- selectos-source.img.gz; then
             echo "Source image is unchanged."
