@@ -20,8 +20,8 @@ On Linux, run:
 sudo bash src/selectos-runtime/tools/build-source-image.sh
 gzip -9 -c dist/selectos-source.img > selectos-source.img.gz
 ```
-The builder refreshes the embedded font from Ubuntu's Terminus PSF package,
-then creates a 512 MiB FAT32 ESP with BOOT/VMLINUZ, BOOT/GATE.IMG and
+The committed public-domain PSF2 bitmap font is embedded in the runtime.
+The builder creates a 512 MiB FAT32 ESP with BOOT/VMLINUZ, BOOT/GATE.IMG and
 EFI/BOOT/{BOOTX64.EFI,GRUBX64.EFI,MMX64.EFI}. APT verifies Ubuntu package
 signatures. Linux handoff uses kexec. EFI programs cannot be directly invoked
 after UEFI boot services exit; use a firmware entry via BootNext and reboot.
