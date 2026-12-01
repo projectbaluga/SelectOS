@@ -6,6 +6,7 @@ type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle 
 type Config struct {
  Brand Brand `json:"brand"`
  Default string `json:"default"`
+ BootTimeout int `json:"boot_timeout"`
  Hide []string `json:"hide"`
  ShowAll bool `json:"show_all_entries"`
  OS []Rule `json:"os"`
@@ -25,7 +26,7 @@ var renderMu sync.Mutex
 
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func main(){_ = os.Setenv("PATH","/bin:/sbin");if os.Getpid()!=1{fmt.Fprintln(os.Stderr,"runtime must be PID 1");os.Exit(1)};if e:=run();e!=nil{emergency(e)}}
-func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);for{currentSel.Store(int32(sel));render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
+func run()error{mount("proc","/proc","proc");mount("sysfs","/sys","sysfs");mount("devtmpfs","/dev","devtmpfs");mount("efivarfs","/sys/firmware/efi/efivars","efivarfs");for _,m:=range []string{"nls_cp437","nvme","ahci","sd_mod","usb_storage","uas","xhci_pci","ehci_pci","vfat","fat","e1000e","igb","r8169","virtio_net"}{_=exec.Command("modprobe",m).Run()};esp,e:=findESP();if e!=nil{return e};cfg,e:=loadConfig(esp);if e!=nil{return e};items:=scan(cfg);_=netUp(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};sel:=0;for i,v:=range items{if cfg.Default!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(cfg.Default)){sel=i;break}};currentSel.Store(int32(sel));if cfg.ControlCenter.Enabled&&strings.TrimSpace(cfg.ControlCenter.URL)!=""{ccStatus.Store(1)}else{ccStatus.Store(0)};go sendAudit(cfg,items);for{currentSel.Store(int32(sel));render(cfg,items,sel);k,e:=key();if e!=nil{return e};switch k{case "settings":changed,er:=settingsCenter(&cfg,esp,items);if er!=nil{fmt.Println("Settings:",er)};if changed{items=scan(cfg);if len(items)==0{items=[]Entry{{Title:"No operating systems found",Subtitle:"No bootable EFI applications detected",Kind:"none"}}};if sel>=len(items){sel=len(items)-1};go sendAudit(cfg,items)};case "up","left":if sel>0{sel--};case "down","right":if sel<len(items)-1{sel++};case "enter":if e:=boot(items[sel]);e!=nil{return e}}}}
 
 // netUp configures the selected NIC with DHCP by default, or a static IPv4 address when requested.
 func netUp(cfg Config) error {
@@ -156,7 +157,7 @@ func scan(c Config)[]Entry{var all,fallback []Entry;for _,d:=range partitions(){
 all=append(all,firmware()...);for i:=range all{if all[i].Kind!="windows"&&all[i].Kind!="efi"{continue};needle:=strings.ToLower(all[i].Title);if all[i].Kind=="windows"{needle="windows"};for _,fw:=range all{if fw.Kind=="firmware"&&strings.Contains(strings.ToLower(fw.Title),needle){all[i].Kind="firmware";all[i].Firmware=fw.Firmware;break}}};seen:=map[string]bool{};out:=all[:0];for _,v:=range all{k:=v.Kind+v.Device+v.Path+v.Firmware;if seen[k]||hidden(c.Hide,v.Title){continue};seen[k]=true;for _,r:=range c.OS{if r.Match!=""&&strings.Contains(strings.ToLower(v.Title),strings.ToLower(r.Match)){if r.Name!=""{v.Title=r.Name};if r.Subtitle!=""{v.Subtitle=r.Subtitle}}};if hidden(c.Hide,v.Title){continue};out=append(out,v)};rank:=func(v Entry)int{for _,r:=range c.OS{if r.Order>0&&r.Name!=""&&strings.EqualFold(v.Title,r.Name){return r.Order}};return 100000};sort.SliceStable(out,func(i,j int)bool{ri,rj:=rank(out[i]),rank(out[j]);if ri!=rj{return ri<rj};return out[i].Title<out[j].Title});if len(out)==0{out=append(out,fallback...)};return out}
 func hidden(h []string,s string)bool{for _,p:=range h{if strings.EqualFold(p,s)||(p!=""&&strings.Contains(strings.ToLower(s),strings.ToLower(p))){return true}};return false}
 func firmware()[]Entry{var a []Entry;fs,_:=filepath.Glob("/sys/firmware/efi/efivars/Boot????-*");for _,f:=range fs{b,e:=os.ReadFile(f);if e!=nil||len(b)<8{continue};u:=[]uint16{};for i:=6;i+1<len(b);i+=2{n:=binary.LittleEndian.Uint16(b[i:]);if n==0{break};u=append(u,n)};s:=string(utf16.Decode(u));if s!=""{a=append(a,Entry{Title:s,Subtitle:"UEFI firmware entry",Kind:"firmware",Firmware:strings.ToUpper(filepath.Base(f)[4:8])})}};return a}
-func render(c Config,a []Entry,n int){renderMu.Lock();defer renderMu.Unlock();if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start.\n");if line,_:=connectionStatus();line!=""{fmt.Println(line)}}
+func render(c Config,a []Entry,n int){renderMu.Lock();defer renderMu.Unlock();if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start. Press S for Settings.\n");if line,_:=connectionStatus();line!=""{fmt.Println(line)}}
 func drawFramebuffer(c Config,a []Entry,selected int)bool{
  f,e:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if e!=nil{return false};defer f.Close()
  var info [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])));if eno!=0{return false}
@@ -181,7 +182,7 @@ func drawFramebuffer(c Config,a []Entry,selected int)bool{
   drawPSF(b,w,h,tx,y+9,v.Title,0x00ffffff,1)
   drawPSF(b,w,h,tx,y+32,v.Subtitle,0x00c0cbe0,1)
  }
- drawPSFCentered(b,w,h,footerY,"Use Up/Down to choose - Enter to boot",0x008a9bb8,1)
+ drawPSFCentered(b,w,h,footerY,"Up/Down: choose  Enter: boot  S: Settings",0x008a9bb8,1)
  if line,color:=connectionStatus();line!=""{drawPSFCentered(b,w,h,footerY+14,line,color,1)}
  return true
 }
@@ -217,6 +218,161 @@ func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
  for _,r:=range s{n:=int(r);if n<0||n>=glyphs{n=int('?')};start:=offset+n*charsize;if start+charsize>len(font){x+=(width+1)*scale;continue}
  for yy:=0;yy<height;yy++{row:=font[start+yy*((width+7)/8)];for xx:=0;xx<width;xx++{if row&(1<<uint(xx%8))!=0{rect(b,w,h,x+xx*scale,y+yy*scale,scale,scale,c)}}};x+=(width+1)*scale}
 }
-func key()(string,error){fd:=uintptr(os.Stdin.Fd());var old syscall.Termios;_,_,e:=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&old)));if e!=0{return "",e};raw:=old;raw.Lflag &^=syscall.ICANON|syscall.ECHO;raw.Cc[syscall.VMIN]=1;_,_,e=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&raw)));if e!=0{return "",e};defer syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&old)));r:=bufio.NewReader(os.Stdin);b,err:=r.ReadByte();if err!=nil{return "",err};if b==13||b==10{return "enter",nil};if b==27{x,_:=r.ReadByte();y,_:=r.ReadByte();if x=='['{switch y{case 'A':return "up",nil;case 'B':return "down",nil;case 'C':return "right",nil;case 'D':return "left",nil}}};return "",nil}
+func key()(string,error){fd:=uintptr(os.Stdin.Fd());var old syscall.Termios;_,_,e:=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&old)));if e!=0{return "",e};raw:=old;raw.Lflag &^=syscall.ICANON|syscall.ECHO;raw.Cc[syscall.VMIN]=1;_,_,e=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&raw)));if e!=0{return "",e};defer syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&old)));r:=bufio.NewReader(os.Stdin);b,err:=r.ReadByte();if err!=nil{return "",err};if b==13||b==10{return "enter",nil};if b==8||b==127{return "backspace",nil};if b==27{x,_:=r.ReadByte();if x=='['{y,_:=r.ReadByte();switch y{case 'A':return "up",nil;case 'B':return "down",nil;case 'C':return "right",nil;case 'D':return "left",nil;case '1':z,_:=r.ReadByte();if z=='2'{_,_=r.ReadByte();return "settings",nil}}};return "esc",nil};if b=='s'||b=='S'{return "settings",nil};if b>=32&&b<=126{return string(rune(b)),nil};return "",nil}
 func boot(v Entry)error{if v.Kind=="none"{return nil};if v.Kind=="firmware"{n,e:=strconv.ParseUint(v.Firmware,16,16);if e!=nil{return e};p:="/sys/firmware/efi/efivars/BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c";b:=make([]byte,6);binary.LittleEndian.PutUint32(b,7);binary.LittleEndian.PutUint16(b[4:],uint16(n));if e=os.WriteFile(p,b,0600);e!=nil{return e};return exec.Command("reboot").Run()};if v.Kind=="efi"||v.Kind=="windows"{return fmt.Errorf("Select the matching UEFI firmware entry for %s",v.Title)};if v.Kind=="kernel"{args:=[]string{"-l",v.Path,"--reuse-cmdline"};if v.Initrd!=""{args=append(args,"--initrd="+v.Initrd)};if e:=exec.Command("kexec",args...).Run();e!=nil{return e};return exec.Command("kexec","-e").Run()};return errors.New("Unsupported boot target")}
 func emergency(e error){fmt.Fprintln(os.Stderr,"SelectOS stopped:",e);fmt.Fprintln(os.Stderr,"Emergency shell.");_=exec.Command("/bin/sh").Run();for{time.Sleep(time.Hour)}}
+
+
+// saveConfig safely updates gate.json on the mounted ESP and restores its read-only state.
+func saveConfig(cfg Config, esp string) error {
+	device := ""
+	for _, part := range partitions() {
+		if filepath.Clean("/run/esp-"+filepath.Base(part)) == filepath.Clean(esp) { device = part; break }
+	}
+	if device == "" { return errors.New("could not identify mounted ESP partition") }
+	if err := exec.Command("mount", "-o", "remount,rw", esp).Run(); err != nil { return fmt.Errorf("remount ESP read-write: %w", err) }
+	defer func() { _ = exec.Command("mount", "-o", "remount,ro", esp).Run() }()
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil { return err }
+	tmp := filepath.Join(esp, "gate.json.tmp")
+	if err = os.WriteFile(tmp, append(data, '\n'), 0644); err != nil { return fmt.Errorf("write gate.json.tmp: %w", err) }
+	if err = os.Rename(tmp, filepath.Join(esp, "gate.json")); err != nil { _ = os.Remove(tmp); return fmt.Errorf("replace gate.json: %w", err) }
+	if err = exec.Command("mount", "-o", "remount,ro", esp).Run(); err != nil { return fmt.Errorf("remount ESP read-only: %w", err) }
+	return nil
+}
+
+var settingsCategories = []string{"Central Center", "Network", "Boot", "System"}
+
+func settingsCenter(cfg *Config, esp string, items []Entry) (bool, error) {
+	original, _ := json.Marshal(cfg)
+	changed := false
+	for {
+		drawSettingsMenu("Settings", settingsCategories, -1, "Up/Down: select  Enter: open  Esc: picker")
+		k, err := key(); if err != nil { return changed, err }
+		switch k {
+		case "up", "left": settingsMenuMove(-1)
+		case "down", "right": settingsMenuMove(1)
+		case "enter":
+			switch settingsMenuSelection() {
+			case 0: if settingsCategory(cfg, "Central Center", items) { changed = true }
+			case 1: if settingsCategory(cfg, "Network", items) { changed = true }
+			case 2: if settingsCategory(cfg, "Boot", items) { changed = true }
+			case 3: if settingsCategory(cfg, "System", items) { changed = true }
+			}
+		case "esc":
+			if settingsDirty(original, *cfg) {
+				if settingsConfirm("Save changes before returning? (Y/N)") {
+					if err := saveConfig(*cfg, esp); err != nil { settingsMessage("Save failed: "+err.Error()); return false, err }
+					changed = true
+				} else if settingsConfirm("Discard changes? (Y/N)") { return false, nil } else { continue }
+			}
+			return changed, nil
+		}
+	}
+}
+
+var settingsSelected int
+func settingsMenuMove(delta int) { settingsSelected += delta; if settingsSelected < 0 { settingsSelected = 0 }; if settingsSelected > 3 { settingsSelected = 3 } }
+func settingsMenuSelection() int { return settingsSelected }
+func settingsDirty(before []byte, cfg Config) bool { now, _ := json.Marshal(cfg); return !bytes.Equal(before, now) }
+
+func settingsCategory(cfg *Config, category string, items []Entry) bool {
+	selected := 0
+	for {
+		rows := settingsRows(cfg, category)
+		drawSettingsMenu(category, rows, selected, "Up/Down: select  Enter/Space: change  Esc: back")
+		k, err := key(); if err != nil { return false }
+		switch k {
+		case "up": if selected > 0 { selected-- }
+		case "down": if selected < len(rows)-1 { selected++ }
+		case "esc": return false
+		case "enter", " ":
+			if selected >= len(rows) { continue }
+			switch category {
+			case "Central Center":
+				switch selected {
+				case 0: cfg.ControlCenter.Enabled = !cfg.ControlCenter.Enabled
+				case 1: if v,ok:=editText("Server URL",cfg.ControlCenter.URL);ok { cfg.ControlCenter.URL=v }
+				case 3: _=netUp(*cfg); ccStatus.Store(1); go sendAudit(*cfg,items); settingsMessage("Connectivity check started")
+				}
+			case "Network":
+				switch selected {
+				case 0: if strings.TrimSpace(cfg.Network.IP)=="" { cfg.Network.IP="192.168.1.100"; if cfg.Network.Netmask=="" {cfg.Network.Netmask="255.255.255.0"} } else {cfg.Network.IP="";cfg.Network.Netmask="";cfg.Network.Gateway=""}
+				case 1: if v,ok:=editText("IP Address",cfg.Network.IP);ok {cfg.Network.IP=v}
+				case 2: if v,ok:=editText("Netmask",cfg.Network.Netmask);ok {cfg.Network.Netmask=v}
+				case 3: if v,ok:=editText("Gateway",cfg.Network.Gateway);ok {cfg.Network.Gateway=v}
+				case 4: cfg.Network.Interface=nextInterface(cfg.Network.Interface)
+				case 6: if err:=netUp(*cfg);err!=nil {settingsMessage("Network error: "+err.Error())} else {go sendAudit(*cfg,items);settingsMessage("Network reconnect started")}
+				}
+			case "Boot":
+				switch selected {
+				case 0: cfg.Default=nextDefault(cfg.Default,items)
+				case 1: if v,ok:=editText("Boot timeout (seconds)",strconv.Itoa(cfg.BootTimeout));ok {n,e:=strconv.Atoi(v);if e==nil&&n>=0{cfg.BootTimeout=n}}
+				case 2: if v,ok:=editText("Hidden entries (comma separated)",strings.Join(cfg.Hide,", "));ok {cfg.Hide=nil;for _,p:=range strings.Split(v,","){p=strings.TrimSpace(p);if p!=""{cfg.Hide=append(cfg.Hide,p)}}}
+				}
+			case "System":
+				switch selected {
+				case 0: settingsMachineInfo(items)
+				case 1: if settingsConfirm("Reboot now? (Y/N)") {_=exec.Command("reboot").Run()}
+				case 2: if err:=saveConfig(*cfg, "/run/esp-"+esp);err!=nil {settingsMessage("Save failed: "+err.Error())} else {settingsMessage("Settings saved")}
+				case 3: return false
+				}
+			}
+		}
+	}
+}
+
+func settingsRows(c *Config, category string) []string {
+	switch category {
+	case "Central Center":
+		status:="Offline";if ccStatus.Load()==1{status="Connecting"}else if ccStatus.Load()==2{status="Connected"}
+		return []string{"Enabled: "+strconv.FormatBool(c.ControlCenter.Enabled),"Server URL: "+c.ControlCenter.URL,"Status: "+status,"Retry now"}
+	case "Network":
+		mode:="Static";if strings.TrimSpace(c.Network.IP)==""{mode="DHCP"}
+		return []string{"Mode: "+mode,"IP Address: "+c.Network.IP,"Netmask: "+c.Network.Netmask,"Gateway: "+c.Network.Gateway,"Interface: "+networkInterface(c.Network.Interface),"MAC Address: "+interfaceMAC(c.Network.Interface),"Apply & reconnect"}
+	case "Boot":
+		return []string{"Default OS: "+defaultLabel(c.Default),"Boot timeout: "+strconv.Itoa(c.BootTimeout)+"s","Hidden entries: "+strings.Join(c.Hide,", ")}
+	default:
+		return []string{"Machine info","Reboot","Save & Exit","Discard & Exit"}
+	}
+}
+
+func drawSettingsMenu(title string, rows []string, selected int, footer string) {
+	renderMu.Lock(); defer renderMu.Unlock()
+	if f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);err==nil {
+		defer f.Close();var info [160]byte
+		_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&info[0])))
+		if eno==0 {w:=int(binary.LittleEndian.Uint32(info[0:4]));h:=int(binary.LittleEndian.Uint32(info[4:8]));if w>=320&&h>=200&&int(binary.LittleEndian.Uint32(info[24:28]))==32 {
+			b,e:=syscall.Mmap(int(f.Fd()),0,w*h*4,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED)
+			if e==nil {defer syscall.Munmap(b);rect(b,w,h,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(b,w,h,(w-48)/2,18,logo)}
+				drawPSFCentered(b,w,h,122,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=160
+				for i,row:=range rows {yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(b,w,h,x,yy,cw,38,panel);if i==selected{rect(b,w,h,x,yy,3,38,0x005b9bff)};drawPSF(b,w,h,x+16,yy+12,"> "+row,0x00ffffff,1)}
+				drawPSFCentered(b,h-30,1,footer,0x008a9bb8,1);return
+			}
+		}}
+	}
+	fmt.Print("\033[2J\033[H");fmt.Printf("=== %s ===\n\n",title)
+	for i,row:=range rows {prefix:="  ";if i==selected{prefix="> "};fmt.Printf("%s%d. %s\n",prefix,i+1,row)}
+	fmt.Printf("\n%s\n",footer)
+}
+func settingsMessage(msg string) { drawSettingsMenu("Settings",[]string{msg,"Press any key"},0,"");_,_=key() }
+func settingsConfirm(prompt string) bool {drawSettingsMenu("Confirm",[]string{prompt,"Y = yes   N/Esc = no"},0,"");for{ k,_:=key();if strings.EqualFold(k,"y"){return true};if k=="esc"||strings.EqualFold(k,"n"){return false} } }
+func editText(label, value string) (string,bool) {
+	runes:=[]rune(value);cursor:=len(runes)
+	for {drawSettingsMenu(label,[]string{string(runes[:cursor])+"_"+string(runes[cursor:])},0,"Type: append  Backspace: delete  Left/Right: move  Enter: accept  Esc: cancel")
+		k,err:=key();if err!=nil{return value,false}
+		switch k {case "enter":return string(runes),true;case "esc":return value,false;case "left":if cursor>0{cursor--};case "right":if cursor<len(runes){cursor++};case "backspace":if cursor>0{runes=append(runes[:cursor-1],runes[cursor:]...);cursor--};default:rr:=[]rune(k);if len(rr)==1&&rr[0]>=32&&rr[0]<=126{runes=append(runes,0);copy(runes[cursor+1:],runes[cursor:]);runes[cursor]=rr[0];cursor++}}
+	}
+}
+func nextInterface(current string) string {names:=[]string{"auto"};if entries,e:=os.ReadDir("/sys/class/net");e==nil{for _,v:=range entries{if v.Name()!="lo"{names=append(names,v.Name())}}};for i,n:=range names{if n==current{return names[(i+1)%len(names)]}};return names[0]}
+func networkInterface(configured string) string {if configured==""{return "auto"};return configured}
+func interfaceMAC(configured string) string {name:=configured;if name==""||name=="auto"{name="";if es,e:=os.ReadDir("/sys/class/net");e==nil{for _,v:=range es{if v.Name()!="lo"{name=v.Name();break}}}};if name==""{return "unavailable"};v:=readText(filepath.Join("/sys/class/net",name,"address"));if v==""{return "unavailable"};return strings.ToLower(v)}
+func nextDefault(current string, items []Entry) string {choices:=[]string{"none"};for _,v:=range items{if v.Kind!="none"{choices=append(choices,v.Title)}};for i,v:=range choices{if strings.EqualFold(v,current){return choices[(i+1)%len(choices)]}};if len(choices)>1{return choices[1]};return "none"}
+func defaultLabel(v string) string {if v==""{return "none (automatic)"};return v}
+func settingsMachineInfo(items []Entry) {macs:=[]string{};if es,e:=os.ReadDir("/sys/class/net");e==nil{for _,v:=range es{if v.Name()!="lo"{macs=append(macs,v.Name()+": "+interfaceMAC(v.Name()))}}}
+	cpu:="";if f,e:=os.Open("/proc/cpuinfo");e==nil{sc:=bufio.NewScanner(f);for sc.Scan(){if strings.HasPrefix(sc.Text(),"model name"){_,cpu,_=strings.Cut(sc.Text(),":");cpu=strings.TrimSpace(cpu);break}};_=f.Close()}
+	mem:="unknown";if f,e:=os.Open("/proc/meminfo");e==nil{sc:=bufio.NewScanner(f);for sc.Scan(){if strings.HasPrefix(sc.Text(),"MemTotal:"){mem=strings.TrimSpace(strings.TrimPrefix(sc.Text(),"MemTotal:"));break}};_=f.Close()}
+	lines:=[]string{"Hostname: "+readText("/proc/sys/kernel/hostname"),"CPU: "+cpu,"Memory: "+mem}
+	lines=append(lines,"MACs: "+strings.Join(macs,"; "));titles:=[]string{};for _,v:=range items{if v.Title!=""{titles=append(titles,v.Title)}};lines=append(lines,"Detected OSes: "+strings.Join(titles,", "))
+	for i:=0;i<len(lines);i+=4{end:=i+4;if end>len(lines){end=len(lines)};drawSettingsMenu("Machine info",lines[i:end],-1,"Enter/Esc: close");k,_:=key();if k=="esc"||k=="enter"{return}}
+}
