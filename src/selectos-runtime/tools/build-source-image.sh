@@ -19,6 +19,36 @@ mknod -m 600 "$W/root/dev/console" c 5 1
 mknod -m 666 "$W/root/dev/null" c 1 3
 install -m755 /bin/busybox "$W/root/bin/busybox"
 for a in sh mount umount mkdir mknod modprobe reboot poweroff cat ls ip udhcpc; do ln -s busybox "$W/root/bin/$a"; done
+cat > "$W/root/bin/udhcpc.script" <<'EOF'
+#!/bin/sh
+case "$1" in
+  deconfig)
+    ip addr flush dev "$interface"
+    ip route del default dev "$interface" 2>/dev/null || true
+    ;;
+  bound|renew)
+    ip addr flush dev "$interface"
+    mask=${subnet:-255.255.255.0}
+    prefix=0
+    old_ifs="$IFS"; IFS=.
+    set -- $mask
+    IFS="$old_ifs"
+    for octet in "$@"; do
+      n="$octet"
+      while [ "$n" -gt 0 ]; do
+        prefix=$((prefix + (n & 1)))
+        n=$((n >> 1))
+      done
+    done
+    ip addr add "$ip/$prefix" dev "$interface"
+    if [ -n "$router" ]; then
+      set -- $router
+      ip route replace default via "$1" dev "$interface"
+    fi
+    ;;
+esac
+EOF
+chmod 755 "$W/root/bin/udhcpc.script"
 ln -s ../bin/busybox "$W/root/sbin/modprobe"
 install -m755 "$W/init" "$W/root/init"
 KV="$(basename "$K" | sed 's/^vmlinuz-//')"
