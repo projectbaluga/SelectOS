@@ -2,6 +2,8 @@ name: SelectOS runtime checks
 on:
   pull_request:
     paths: ["src/selectos-runtime/**", ".github/workflows/runtime.yml"]
+  push:
+    paths: ["src/selectos-runtime/**", ".github/workflows/runtime.yml"]
   workflow_dispatch:
 permissions:
   contents: read
