@@ -40,7 +40,12 @@ jobs:
           git add selectos-source.img.gz
           git commit -m "Update generated SelectOS source image"
           git fetch origin main
-          git rebase origin/main
+          if ! git rebase origin/main; then
+            # Binary conflict on the generated image: always keep the freshly built file
+            git checkout --theirs selectos-source.img.gz
+            git add selectos-source.img.gz
+            GIT_EDITOR=true git rebase --continue
+          fi
           git push origin HEAD:main
 
   build:
