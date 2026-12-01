@@ -1,6 +1,6 @@
 //go:build linux
 package main
-import("bufio";_ "embed";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"unsafe";"unicode/utf16")
+import("bufio";_ "embed";"encoding/binary";"encoding/json";"errors";"fmt";"os";"os/exec";"path/filepath";"sort";"strconv";"strings";"syscall";"time";"unsafe";"unicode/utf16")
 type Brand struct{Name string `json:"name"`;Subtitle string `json:"subtitle"`}
 type Rule struct{Match string `json:"match"`;Name string `json:"name"`;Subtitle string `json:"subtitle"`;Order int `json:"order"`}
 type Config struct{Brand Brand `json:"brand"`;Default string `json:"default"`;Hide []string `json:"hide"`;ShowAll bool `json:"show_all_entries"`;OS []Rule `json:"os"`}
@@ -37,4 +37,4 @@ func drawPSF(b []byte,w,h,x,y int,s string,c uint32,scale int){
 }
 func key()(string,error){fd:=uintptr(os.Stdin.Fd());var old syscall.Termios;_,_,e:=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCGETS),uintptr(unsafe.Pointer(&old)));if e!=0{return "",e};raw:=old;raw.Lflag &^=syscall.ICANON|syscall.ECHO;raw.Cc[syscall.VMIN]=1;_,_,e=syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&raw)));if e!=0{return "",e};defer syscall.Syscall(syscall.SYS_IOCTL,fd,uintptr(syscall.TCSETS),uintptr(unsafe.Pointer(&old)));r:=bufio.NewReader(os.Stdin);b,err:=r.ReadByte();if err!=nil{return "",err};if b==13||b==10{return "enter",nil};if b==27{x,_:=r.ReadByte();y,_:=r.ReadByte();if x=='['{switch y{case 'A':return "up",nil;case 'B':return "down",nil;case 'C':return "right",nil;case 'D':return "left",nil}}};return "",nil}
 func boot(v Entry)error{if v.Kind=="firmware"{n,e:=strconv.ParseUint(v.Firmware,16,16);if e!=nil{return e};p:="/sys/firmware/efi/efivars/BootNext-8be4df61-93ca-11d2-aa0d-00e098032b8c";b:=make([]byte,6);binary.LittleEndian.PutUint32(b,7);binary.LittleEndian.PutUint16(b[4:],uint16(n));if e=os.WriteFile(p,b,0600);e!=nil{return e};return exec.Command("reboot").Run()};if v.Kind=="efi"||v.Kind=="windows"{return fmt.Errorf("Select the matching UEFI firmware entry for %s",v.Title)};if v.Kind=="kernel"{args:=[]string{"-l",v.Path,"--reuse-cmdline"};if v.Initrd!=""{args=append(args,"--initrd="+v.Initrd)};if e:=exec.Command("kexec",args...).Run();e!=nil{return e};return exec.Command("kexec","-e").Run()};return errors.New("Unsupported boot target")}
-func emergency(e error){fmt.Fprintln(os.Stderr,"SelectOS stopped:",e);fmt.Fprintln(os.Stderr,"Emergency shell.");_=exec.Command("/bin/sh").Run();select{}}
+func emergency(e error){fmt.Fprintln(os.Stderr,"SelectOS stopped:",e);fmt.Fprintln(os.Stderr,"Emergency shell.");_=exec.Command("/bin/sh").Run();for{time.Sleep(time.Hour)}}
