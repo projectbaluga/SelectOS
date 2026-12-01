@@ -31,7 +31,7 @@ if [[ -d "/lib/modules/$KV" ]]; then
     kernel/drivers/scsi kernel/drivers/cdrom \
     kernel/drivers/usb kernel/drivers/hid \
     kernel/drivers/virtio kernel/drivers/video \
-    kernel/fs kernel/lib kernel/crypto kernel/arch; do
+    kernel/fs kernel/fs/nls kernel/lib kernel/crypto kernel/arch; do
     if [[ -d "$MODSRC/$d" ]]; then
       mkdir -p "$MODDST/$(dirname "$d")"
       cp -a "$MODSRC/$d" "$MODDST/$d"
