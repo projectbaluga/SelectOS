@@ -280,6 +280,7 @@ func settingsMenuSelection() int { return settingsSelected }
 func settingsDirty(before []byte, cfg Config) bool { now, _ := json.Marshal(cfg); return !bytes.Equal(before, now) }
 
 func settingsCategory(cfg *Config, category, esp string, items []Entry) bool {
+	before, _ := json.Marshal(cfg)
 	selected := 0
 	for {
 		rows := settingsRows(cfg, category)
@@ -288,7 +289,7 @@ func settingsCategory(cfg *Config, category, esp string, items []Entry) bool {
 		switch k {
 		case "up": if selected > 0 { selected-- }
 		case "down": if selected < len(rows)-1 { selected++ }
-		case "esc": return false
+		case "esc": return settingsDirty(before, *cfg)
 		case "enter", " ":
 			if selected >= len(rows) { continue }
 			switch category {
@@ -376,6 +377,7 @@ func settingsMachineInfo(items []Entry) {macs:=[]string{};if es,e:=os.ReadDir("/
 	cpu:="";if f,e:=os.Open("/proc/cpuinfo");e==nil{sc:=bufio.NewScanner(f);for sc.Scan(){if strings.HasPrefix(sc.Text(),"model name"){_,cpu,_=strings.Cut(sc.Text(),":");cpu=strings.TrimSpace(cpu);break}};_=f.Close()}
 	mem:="unknown";if f,e:=os.Open("/proc/meminfo");e==nil{sc:=bufio.NewScanner(f);for sc.Scan(){if strings.HasPrefix(sc.Text(),"MemTotal:"){mem=strings.TrimSpace(strings.TrimPrefix(sc.Text(),"MemTotal:"));break}};_=f.Close()}
 	lines:=[]string{"Hostname: "+readText("/proc/sys/kernel/hostname"),"CPU: "+cpu,"Memory: "+mem}
-	lines=append(lines,"MACs: "+strings.Join(macs,"; "));titles:=[]string{};for _,v:=range items{if v.Title!=""{titles=append(titles,v.Title)}};lines=append(lines,"Detected OSes: "+strings.Join(titles,", "))
+	disks:=[]string{};if ds,e:=os.ReadDir("/sys/class/block");e==nil{for _,d:=range ds{raw:=readText(filepath.Join("/sys/class/block",d.Name(),"size"));if n,er:=strconv.ParseUint(raw,10,64);er==nil{disks=append(disks,fmt.Sprintf("%s: %.1f GB",d.Name(),float64(n)*512/1e9))}}}
+	lines=append(lines,"Disks: "+strings.Join(disks,", "));lines=append(lines,"MACs: "+strings.Join(macs,"; "));titles:=[]string{};for _,v:=range items{if v.Title!=""{titles=append(titles,v.Title)}};lines=append(lines,"Detected OSes: "+strings.Join(titles,", "))
 	for i:=0;i<len(lines);i+=4{end:=i+4;if end>len(lines){end=len(lines)};drawSettingsMenu("Machine info",lines[i:end],-1,"Enter/Esc: close");k,_:=key();if k=="esc"||k=="enter"{return}}
 }
