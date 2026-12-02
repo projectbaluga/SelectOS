@@ -265,6 +265,18 @@ func key() (string, error) {
 	if b == 8 || b == 127 { return "backspace", nil }
 	if !settingsEditing && (b == 's' || b == 'S') { return "settings", nil }
 	if b == 27 {
+		// Escape may be a standalone key or the prefix of an ANSI sequence.
+		// Prefer bytes already buffered by bufio, otherwise wait briefly for
+		// the terminal to deliver a continuation before treating it as Esc.
+		if stdin.Buffered() == 0 {
+			selectFD := int(fd)
+			if selectFD < 0 || selectFD >= 1024 { return "esc", nil }
+			var set syscall.FdSet
+			set.Bits[selectFD/64] |= int64(1) << uint(selectFD%64)
+			tv := syscall.NsecToTimeval((75 * time.Millisecond).Nanoseconds())
+			ready, selectErr := syscall.Select(selectFD+1, &set, nil, nil, &tv)
+			if selectErr != nil || ready == 0 { return "esc", nil }
+		}
 		x, err := stdin.ReadByte()
 		if err != nil { return "esc", nil }
 		switch x {
