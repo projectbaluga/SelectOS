@@ -27,6 +27,8 @@ var currentSel atomic.Int32
 var renderMu sync.Mutex
 var countdownLabel string
 var settingsEditing bool
+var cachedFramebuffer *framebuffer
+var framebufferInit bool
 
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
 func attachConsole() {
@@ -196,43 +198,71 @@ func hidden(h []string,s string)bool{for _,p:=range h{if strings.EqualFold(p,s)|
 func firmware()[]Entry{var a []Entry;fs,_:=filepath.Glob("/sys/firmware/efi/efivars/Boot????-*");for _,f:=range fs{b,e:=os.ReadFile(f);if e!=nil||len(b)<8{continue};u:=[]uint16{};for i:=6;i+1<len(b);i+=2{n:=binary.LittleEndian.Uint16(b[i:]);if n==0{break};u=append(u,n)};s:=string(utf16.Decode(u));if s!=""{a=append(a,Entry{Title:s,Subtitle:"UEFI firmware entry",Kind:"firmware",Firmware:strings.ToUpper(filepath.Base(f)[4:8])})}};return a}
 func render(c Config,a []Entry,n int){renderMu.Lock();defer renderMu.Unlock();if drawFramebuffer(c,a,n){return};fmt.Print(string([]byte{27})+"[2J"+string([]byte{27})+"[H");fmt.Printf("%s\n%s\n\n",c.Brand.Name,c.Brand.Subtitle);for i,v:=range a{m:="  ";if i==n{m="> "};fmt.Printf("%s%d. %s — %s\n",m,i+1,v.Title,v.Subtitle)};fmt.Print("\nUse arrow keys to choose. Press Enter to start. Press S for Settings.\n");if countdownLabel!=""{fmt.Println(countdownLabel)};if line,_:=connectionStatus();line!=""{fmt.Println(line)}}
 type fbChannel struct { offset,length uint32 }
-type framebuffer struct { pixels []byte; width,height,stride int; red,green,blue,transp fbChannel }
+type framebuffer struct { pixels []byte; backbuf []byte; rowbuf []byte; width,height,stride int; red,green,blue,transp fbChannel }
 func getFramebuffer(f *os.File)(*framebuffer,error){
-	var v [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&v[0])));if eno!=0{return nil,eno}
+	var v [160]byte
+	_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&v[0])))
+	if eno!=0{return nil,eno}
+	// Ask the driver for a modern 32-bit mode; unsupported modes leave the
+	// current mode untouched. Keep the current mode if either request fails.
+	for _,mode:=range [][2]uint32{{1280,720},{1920,1080}} {
+		candidate:=v
+		binary.LittleEndian.PutUint32(candidate[0:4],mode[0])
+		binary.LittleEndian.PutUint32(candidate[4:8],mode[1])
+		binary.LittleEndian.PutUint32(candidate[8:12],mode[0])
+		binary.LittleEndian.PutUint32(candidate[12:16],mode[1])
+		binary.LittleEndian.PutUint32(candidate[24:28],32)
+		_,_,setErr:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4601,uintptr(unsafe.Pointer(&candidate[0])))
+		if setErr==0 { v=[160]byte{}; _,_,eno=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&v[0]))); if eno==0 { break } }
+	}
 	var fixed [128]byte;_,_,eno=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4602,uintptr(unsafe.Pointer(&fixed[0])));if eno!=0{return nil,eno}
 	ch:=func(o int)fbChannel{return fbChannel{binary.LittleEndian.Uint32(v[o:o+4]),binary.LittleEndian.Uint32(v[o+4:o+8])}}
 	fb:=&framebuffer{width:int(binary.LittleEndian.Uint32(v[0:4])),height:int(binary.LittleEndian.Uint32(v[4:8])),stride:int(binary.LittleEndian.Uint32(fixed[48:52])),red:ch(32),green:ch(44),blue:ch(56),transp:ch(68)}
 	bpp:=int(binary.LittleEndian.Uint32(v[24:28]));smem:=int(binary.LittleEndian.Uint32(fixed[24:28]))
 	if fb.width<320||fb.height<200||bpp!=32||fb.stride<fb.width*4||smem<=0||smem<fb.stride*fb.height||fb.red.length!=8||fb.green.length!=8||fb.blue.length!=8||(fb.transp.length!=0&&fb.transp.length!=8)||fb.red.offset+8>32||fb.green.offset+8>32||fb.blue.offset+8>32||(fb.transp.length==8&&fb.transp.offset+8>32){return nil,errors.New("unsupported framebuffer layout")}
-	pixels,err:=syscall.Mmap(int(f.Fd()),0,smem,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if err!=nil{return nil,err};fb.pixels=pixels;return fb,nil
+	pixels,err:=syscall.Mmap(int(f.Fd()),0,smem,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if err!=nil{return nil,err};fb.pixels=pixels;fb.backbuf=make([]byte,fb.stride*fb.height);fb.rowbuf=make([]byte,fb.stride);return fb,nil
 }
 func packPixel(fb *framebuffer,r,g,b,a uint32)uint32{
 	p:=((r&255)<<fb.red.offset)|((g&255)<<fb.green.offset)|((b&255)<<fb.blue.offset)
 	if fb.transp.length==8{p|=(a&255)<<fb.transp.offset}else{p|=0xff000000};return p
 }
+func acquireFramebuffer() *framebuffer {
+	if framebufferInit { return cachedFramebuffer }
+	framebufferInit=true
+	f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if err!=nil{return nil}
+	fb,err:=getFramebuffer(f);if err!=nil{_ = f.Close();return nil}
+	// Keep both the descriptor and mapping alive for the lifetime of the UI.
+	cachedFramebuffer=fb
+	_ = f
+	return cachedFramebuffer
+}
+func beginFrame(fb *framebuffer) []byte { original:=fb.pixels; fb.pixels=fb.backbuf; return original }
+func endFrame(fb *framebuffer,original []byte) { copy(original,fb.backbuf); fb.pixels=original }
 func drawFramebuffer(c Config,a []Entry,selected int)bool{
-	f,e:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if e!=nil{return false};defer f.Close()
-	fb,e:=getFramebuffer(f);if e!=nil{return false};defer syscall.Munmap(fb.pixels);w,h:=fb.width,fb.height
-	rect(fb,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(fb,(w-96)/2,28,logo)}
-	drawPSFCentered(fb,132,c.Brand.Name,0x00ffffff,3);drawPSFCentered(fb,183,c.Brand.Subtitle,0x008a9bb8,1)
+	fb:=acquireFramebuffer();if fb==nil{return false};original:=beginFrame(fb);defer endFrame(fb,original);w,h:=fb.width,fb.height
+	rect(fb,0,0,w,h,0x000b1426);if logo!=nil{logoY:=h/24;blitPNG(fb,(w-96)/2,logoY,logo)}
+	drawPSFCentered(fb,h*17/100,c.Brand.Name,0x00ffffff,3);drawPSFCentered(fb,h*24/100,c.Brand.Subtitle,0x008a9bb8,1)
 	cardW:=w-64;if cardW>560{cardW=560};if cardW<220{cardW=w-32};cardX:=(w-cardW)/2;cardH:=58;gap:=10;footerY:=h-34
-	listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap};listY:=220;if listY+listH>footerY-12{listY=footerY-12-listH};if listY<210{listY=210}
+	listH:=len(a)*cardH;if len(a)>0{listH+=(len(a)-1)*gap};listY:=h*29/100;if listY+listH>footerY-12{listY=footerY-12-listH};if listY<h*26/100{listY=h*26/100}
 	for i,v:=range a{y:=listY+i*(cardH+gap);if y+cardH>footerY-8{break};panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(fb,cardX,y,cardW,cardH,panel);if i==selected{rect(fb,cardX,y,2,cardH,0x005b9bff)};tx:=cardX+22;drawPSF(fb,tx,y+9,v.Title,0x00ffffff,1);drawPSF(fb,tx,y+32,v.Subtitle,0x00c0cbe0,1)}
 	footer:="Up/Down: choose  Enter: boot  S: Settings";if countdownLabel!=""{footer=countdownLabel};drawPSFCentered(fb,footerY,footer,0x008a9bb8,1);if line,color:=connectionStatus();line!=""{drawPSFCentered(fb,footerY+14,line,color,1)};return true
 }
 func preRenderError(message string,cause error){
-	f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);if err==nil{if fb,fe:=getFramebuffer(f);fe==nil{defer syscall.Munmap(fb.pixels);rect(fb,0,0,fb.width,fb.height,0x00100808);drawPSFCentered(fb,fb.height/3,"SelectOS RECOVERY",0x00ffffff,2);drawPSFCentered(fb,fb.height/3+48,message,0x00ffaaaa,1);detail:=cause.Error();if len(detail)>100{detail=detail[:97]+"..."};drawPSFCentered(fb,fb.height/3+78,detail,0x00dddddd,1);_=f.Close();return};_=f.Close()}
+	if fb:=acquireFramebuffer();fb!=nil{original:=beginFrame(fb);rect(fb,0,0,fb.width,fb.height,0x00100808);drawPSFCentered(fb,fb.height/3,"SelectOS RECOVERY",0x00ffffff,2);drawPSFCentered(fb,fb.height/3+fb.height/16,message,0x00ffaaaa,1);detail:=cause.Error();if len(detail)>100{detail=detail[:97]+"..."};drawPSFCentered(fb,fb.height/3+fb.height/10,detail,0x00dddddd,1);endFrame(fb,original);return}
 	fmt.Printf("\033[2J\033[HSelectOS RECOVERY\n\n%s\nError: %v\n",message,cause)
 }
 func connectionStatus()(string,uint32){switch ccStatus.Load(){case 1:return "Central Center: Connecting...",0x008a9bb8;case 2:return "Central Center: Connected",0x0033cc66;case 3:line:="Central Center: Offline";if detail,ok:=ccDetail.Load().(string);ok&&detail!=""{line+=" — "+detail};if len(line)>80{line=line[:77]+"..."};return line,0x00cc5555;default:return "",0}}
 
 func blitPNG(fb *framebuffer,dstX,dstY int,img image.Image){
 	if img==nil{return};bounds:=img.Bounds();sw,sh:=bounds.Dx(),bounds.Dy();if sw<=0||sh<=0{return};const size=96
-	for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=fb.height{continue};sy:=bounds.Min.Y+dy*sh/size
-		for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=fb.width{continue};sx:=bounds.Min.X+dx*sw/size;r,g,b,a:=img.At(sx,sy).RGBA();if a==0{continue};o:=y*fb.stride+x*4
+	for dy:=0;dy<size;dy++{y:=dstY+dy;if y<0||y>=fb.height{continue};fy:=(float64(dy)+0.5)*float64(sh)/size-0.5;if fy<0{fy=0};y0:=int(fy);y1:=y0+1;if y1>=sh{y1=sh-1};wy:=fy-float64(y0)
+		for dx:=0;dx<size;dx++{x:=dstX+dx;if x<0||x>=fb.width{continue};fx:=(float64(dx)+0.5)*float64(sw)/size-0.5;if fx<0{fx=0};x0:=int(fx);x1:=x0+1;if x1>=sw{x1=sw-1};wx:=fx-float64(x0)
+			c00:=img.At(bounds.Min.X+x0,bounds.Min.Y+y0);c10:=img.At(bounds.Min.X+x1,bounds.Min.Y+y0);c01:=img.At(bounds.Min.X+x0,bounds.Min.Y+y1);c11:=img.At(bounds.Min.X+x1,bounds.Min.Y+y1)
+			mix:=func(a,b,c,d uint32)uint32{return uint32(float64(a)*(1-wx)*(1-wy)+float64(b)*wx*(1-wy)+float64(c)*(1-wx)*wy+float64(d)*wx*wy+0.5)}
+			r0,g0,b0,a0:=c00.RGBA();r1,g1,b1,a1:=c10.RGBA();r2,g2,b2,a2:=c01.RGBA();r3,g3,b3,a3:=c11.RGBA();r,g,b,a:=mix(r0,r1,r2,r3),mix(g0,g1,g2,g3),mix(b0,b1,b2,b3),mix(a0,a1,a2,a3);if a==0{continue};o:=y*fb.stride+x*4
 			old:=binary.LittleEndian.Uint32(fb.pixels[o:o+4]);extract:=func(v uint32,ch fbChannel)uint32{if ch.length==0{return 0};return (v>>ch.offset)&255}
-			or,og,ob:=extract(old,fb.red),extract(old,fb.green),extract(old,fb.blue);aa:=a/257;blend:=func(src,dst uint32)uint32{v:=src+(dst*(255-aa)+127)/255;if v>255{v=255};return v}
-			p:=packPixel(fb,blend(r/257,or),blend(g/257,og),blend(b/257,ob),255);binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)
+			or,og,ob:=extract(old,fb.red),extract(old,fb.green),extract(old,fb.blue);aa:=a/257;blend:=func(src,dst uint32)uint32{v:=src/257+(dst*(255-aa)+127)/255;if v>255{v=255};return v}
+			p:=packPixel(fb,blend(r,or),blend(g,og),blend(b,ob),255);binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)
 		}
 	}
 }
@@ -242,7 +272,10 @@ func psfWidth(s string,scale int)int{
  if scale<1{scale=1};n:=len([]rune(s));if n==0{return 0};return (n*(width+1)-1)*scale
 }
 func drawPSFCentered(fb *framebuffer,y int,s string,c uint32,scale int){x:=(fb.width-psfWidth(s,scale))/2;if x<0{x=0};drawPSF(fb,x,y,s,c,scale)}
-func rect(fb *framebuffer,x,y,rw,rh int,c uint32){p:=packPixel(fb,(c>>16)&255,(c>>8)&255,c&255,255);for yy:=y;yy<y+rh&&yy<fb.height;yy++{if yy<0{continue};for xx:=x;xx<x+rw&&xx<fb.width;xx++{if xx<0{continue};o:=yy*fb.stride+xx*4;binary.LittleEndian.PutUint32(fb.pixels[o:o+4],p)}}}
+func rect(fb *framebuffer,x,y,rw,rh int,c uint32){
+	if rw<=0||rh<=0{return};if x<0{rw+=x;x=0};if y<0{rh+=y;y=0};if x>=fb.width||y>=fb.height{return};if x+rw>fb.width{rw=fb.width-x};if y+rh>fb.height{rh=fb.height-y};if rw<=0||rh<=0{return}
+	p:=packPixel(fb,(c>>16)&255,(c>>8)&255,c&255,255);row:=fb.rowbuf;if len(row)<rw*4{row=make([]byte,rw*4);fb.rowbuf=row};for i:=0;i<rw;i++{binary.LittleEndian.PutUint32(row[i*4:i*4+4],p)};for yy:=y;yy<y+rh;yy++{off:=yy*fb.stride+x*4;copy(fb.pixels[off:off+rw*4],row[:rw*4])}
+}
 func drawPSF(fb *framebuffer,x,y int,s string,c uint32,scale int){
 	if len(font)<32{return};charsize:=0;height:=0;width:=8;offset:=32;glyphs:=256
 	if len(font)>4&&binary.LittleEndian.Uint32(font[:4])==0x864ab572{offset=int(binary.LittleEndian.Uint32(font[8:12]));charsize=int(binary.LittleEndian.Uint32(font[20:24]));height=int(binary.LittleEndian.Uint32(font[24:28]));width=int(binary.LittleEndian.Uint32(font[28:32]));glyphs=int(binary.LittleEndian.Uint32(font[16:20]))}else if len(font)>4&&font[0]==0x36&&font[1]==0x04{charsize=int(font[3]);height=charsize;offset=4;if font[2]&1!=0{glyphs=512}}else{return}
@@ -440,8 +473,8 @@ func settingsRows(c *Config, category string) []string {
 
 func drawSettingsMenu(title string,rows []string,selected int,footer string){
 	renderMu.Lock();defer renderMu.Unlock()
-	if f,err:=os.OpenFile("/dev/fb0",os.O_RDWR,0);err==nil{if fb,e:=getFramebuffer(f);e==nil{defer syscall.Munmap(fb.pixels);_=f.Close();w,h:=fb.width,fb.height;rect(fb,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(fb,(w-48)/2,18,logo)};drawPSFCentered(fb,122,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=160
-		for i,row:=range rows{yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(fb,x,yy,cw,38,panel);if i==selected{rect(fb,x,yy,3,38,0x005b9bff)};drawPSF(fb,x+16,yy+12,"> "+row,0x00ffffff,1)};drawPSFCentered(fb,h-30,footer,0x008a9bb8,1);return};_=f.Close()}
+	if fb:=acquireFramebuffer();fb!=nil{original:=beginFrame(fb);w,h:=fb.width,fb.height;rect(fb,0,0,w,h,0x000b1426);if logo!=nil{blitPNG(fb,(w-48)/2,h/32,logo)};drawPSFCentered(fb,h*16/100,title,0x00ffffff,2);cw:=w-64;if cw>560{cw=560};x:=(w-cw)/2;y:=h*22/100
+		for i,row:=range rows{yy:=y+i*46;panel:=uint32(0x0016233a);if i==selected{panel=0x002f5fe0};rect(fb,x,yy,cw,38,panel);if i==selected{rect(fb,x,yy,3,38,0x005b9bff)};drawPSF(fb,x+16,yy+12,"> "+row,0x00ffffff,1)};drawPSFCentered(fb,h-h/24,footer,0x008a9bb8,1);endFrame(fb,original);return}
 	fmt.Print("\033[2J\033[H");fmt.Printf("=== %s ===\n\n",title);for i,row:=range rows{prefix:="  ";if i==selected{prefix="> "};fmt.Printf("%s%d. %s\n",prefix,i+1,row)};fmt.Printf("\n%s\n",footer)
 }
 func settingsMessage(msg string) { drawSettingsMenu("Settings",[]string{msg,"Press any key"},0,"");_,_=key() }
