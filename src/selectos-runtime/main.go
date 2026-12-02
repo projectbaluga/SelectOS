@@ -201,7 +201,7 @@ func getFramebuffer(f *os.File)(*framebuffer,error){
 	var v [160]byte;_,_,eno:=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4600,uintptr(unsafe.Pointer(&v[0])));if eno!=0{return nil,eno}
 	var fixed [128]byte;_,_,eno=syscall.Syscall(syscall.SYS_IOCTL,f.Fd(),0x4602,uintptr(unsafe.Pointer(&fixed[0])));if eno!=0{return nil,eno}
 	ch:=func(o int)fbChannel{return fbChannel{binary.LittleEndian.Uint32(v[o:o+4]),binary.LittleEndian.Uint32(v[o+4:o+8])}}
-	fb:=&framebuffer{width:int(binary.LittleEndian.Uint32(v[0:4])),height:int(binary.LittleEndian.Uint32(v[4:8])),stride:int(binary.LittleEndian.Uint32(fixed[52:56])),red:ch(32),green:ch(44),blue:ch(56),transp:ch(68)}
+	fb:=&framebuffer{width:int(binary.LittleEndian.Uint32(v[0:4])),height:int(binary.LittleEndian.Uint32(v[4:8])),stride:int(binary.LittleEndian.Uint32(fixed[48:52])),red:ch(32),green:ch(44),blue:ch(56),transp:ch(68)}
 	bpp:=int(binary.LittleEndian.Uint32(v[24:28]));smem:=int(binary.LittleEndian.Uint32(fixed[24:28]))
 	if fb.width<320||fb.height<200||bpp!=32||fb.stride<fb.width*4||smem<=0||smem<fb.stride*fb.height||fb.red.length!=8||fb.green.length!=8||fb.blue.length!=8||(fb.transp.length!=0&&fb.transp.length!=8)||fb.red.offset+8>32||fb.green.offset+8>32||fb.blue.offset+8>32||(fb.transp.length==8&&fb.transp.offset+8>32){return nil,errors.New("unsupported framebuffer layout")}
 	pixels,err:=syscall.Mmap(int(f.Fd()),0,smem,syscall.PROT_READ|syscall.PROT_WRITE,syscall.MAP_SHARED);if err!=nil{return nil,err};fb.pixels=pixels;return fb,nil
