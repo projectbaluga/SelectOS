@@ -28,6 +28,7 @@ var renderMu sync.Mutex
 var countdownLabel string
 var settingsEditing bool
 var cachedFramebuffer *framebuffer
+var framebufferFile *os.File
 var framebufferInit bool
 
 func init(){logo,_=png.Decode(bytes.NewReader(logoPNG))}
@@ -233,7 +234,7 @@ func acquireFramebuffer() *framebuffer {
 	fb,err:=getFramebuffer(f);if err!=nil{_ = f.Close();return nil}
 	// Keep both the descriptor and mapping alive for the lifetime of the UI.
 	cachedFramebuffer=fb
-	_ = f
+	framebufferFile=f
 	return cachedFramebuffer
 }
 func beginFrame(fb *framebuffer) []byte { original:=fb.pixels; fb.pixels=fb.backbuf; return original }
